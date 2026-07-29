@@ -1,0 +1,516 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import '../../../../core/constants/colors.dart';
+import '../../../../core/constants/typography.dart';
+import '../../../../core/services/currency_service.dart';
+import '../../../../core/storage/hive_setup.dart';
+import '../../../budget/presentation/pages/budget_setup_screen.dart';
+import '../../../reports/presentation/pages/export_screen.dart';
+import '../../../../shared/models/mock_data.dart';
+import '../../../../shared/models/transaction.dart';
+
+const _minTimeOptions = ['2 min', '5 min', '10 min'];
+const _alertThresholdOptions = ['70%', '80%', '90%'];
+const _defaultTypeOptions = ['Personal', 'Work', 'Official', 'Business'];
+
+class ProfileScreen extends StatefulWidget {
+  const ProfileScreen({super.key});
+
+  @override
+  State<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends State<ProfileScreen> {
+  bool _locationTracking = true;
+  bool _notifications = true;
+  bool _wifiOnlySync = false;
+  bool _showTypeToggleOnPrompt = true;
+  int _minTimeIndex = 1;
+  int _alertThresholdIndex = 1;
+  int _defaultTypeIndex = 0;
+
+  void _cycle(int current, int length, ValueChanged<int> onChanged) {
+    onChanged((current + 1) % length);
+  }
+
+  void _showComingSoon(String feature) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$feature is coming soon.')),
+    );
+  }
+
+  void _showDataInfo() {
+    showDialog(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text('Your data', style: KharchaTypography.title),
+        content: Text(
+          'Expenses are stored locally on this device using Hive. Nothing is '
+          'sent to a server, and your location is never shared with third '
+          'parties beyond the Galli Maps lookup needed to name a place.',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Got it'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteAllData() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text('Delete all data?', style: KharchaTypography.title),
+        content: Text(
+          'This permanently deletes every expense saved on this device. '
+          'This cannot be undone.',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(
+              'Delete',
+              style: TextStyle(color: KharchaColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    await Hive.box<Transaction>(HiveBoxes.transactions).clear();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('All saved expenses were deleted.')),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: KharchaColors.background,
+      body: SafeArea(
+        child: ListView(
+          key: const Key('profileScrollView'),
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          children: [
+            _buildHeader(),
+            const SizedBox(height: 24),
+            _buildStreakSection(),
+            const SizedBox(height: 24),
+            _buildSection('TRACKING', [
+              _toggleRow(
+                FeatherIcons.mapPin,
+                'Location tracking',
+                _locationTracking,
+                (v) => setState(() => _locationTracking = v),
+              ),
+              _toggleRow(
+                FeatherIcons.bell,
+                'Notifications',
+                _notifications,
+                (v) => setState(() => _notifications = v),
+              ),
+              _valueRow(
+                FeatherIcons.clock,
+                'Minimum time before prompt',
+                _minTimeOptions[_minTimeIndex],
+                () => setState(() => _cycle(
+                      _minTimeIndex,
+                      _minTimeOptions.length,
+                      (v) => _minTimeIndex = v,
+                    )),
+              ),
+              _toggleRow(
+                FeatherIcons.wifiOff,
+                'Sync only on Wi-Fi',
+                _wifiOnlySync,
+                (v) => setState(() => _wifiOnlySync = v),
+              ),
+            ]),
+            _buildSection('BUDGET', [
+              _navRow(
+                FeatherIcons.dollarSign,
+                'Set monthly budget',
+                () => showBudgetSetupScreen(context),
+              ),
+              _valueRow(
+                FeatherIcons.alertTriangle,
+                'Alert threshold',
+                _alertThresholdOptions[_alertThresholdIndex],
+                () => setState(() => _cycle(
+                      _alertThresholdIndex,
+                      _alertThresholdOptions.length,
+                      (v) => _alertThresholdIndex = v,
+                    )),
+              ),
+            ]),
+            _buildSection('EXPENSE TYPES', [
+              _valueRow(
+                FeatherIcons.tag,
+                'Default type',
+                _defaultTypeOptions[_defaultTypeIndex],
+                () => setState(() => _cycle(
+                      _defaultTypeIndex,
+                      _defaultTypeOptions.length,
+                      (v) => _defaultTypeIndex = v,
+                    )),
+              ),
+              _toggleRow(
+                FeatherIcons.toggleRight,
+                'Show type toggle on prompt',
+                _showTypeToggleOnPrompt,
+                (v) => setState(() => _showTypeToggleOnPrompt = v),
+              ),
+            ]),
+            _buildSection('CURRENCY', [
+              const _StaticRow(
+                icon: FeatherIcons.dollarSign,
+                label: 'Primary currency',
+                value: 'NPR',
+              ),
+              _toggleRow(
+                FeatherIcons.globe,
+                CurrencyController.instance.isDetecting
+                    ? 'Auto-detect currency abroad (checking…)'
+                    : 'Auto-detect currency abroad',
+                CurrencyController.instance.autoDetectAbroad,
+                (v) => CurrencyController.instance.setAutoDetectAbroad(v),
+              ),
+              _valueRow(
+                FeatherIcons.repeat,
+                CurrencyController.instance.autoDetectAbroad
+                    ? 'Manual override (off while auto-detecting)'
+                    : 'Manual override',
+                CurrencyController.instance.currency,
+                CurrencyController.instance.autoDetectAbroad
+                    ? () => ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Turn off auto-detect to choose a currency manually.',
+                            ),
+                          ),
+                        )
+                    : () {
+                        final codes = kCurrencies.keys.toList();
+                        final next = codes[(codes.indexOf(
+                                  CurrencyController.instance.currency,
+                                ) +
+                                1) %
+                            codes.length];
+                        CurrencyController.instance.setCurrency(next);
+                      },
+              ),
+            ]),
+            _buildSection('REPORTS', [
+              _navRow(
+                FeatherIcons.download,
+                'Export this month',
+                () => showExportScreen(context),
+              ),
+              _navRow(
+                FeatherIcons.share2,
+                'Share business expenses',
+                () => showExportScreen(context),
+              ),
+            ]),
+            _buildSection('PRIVACY', [
+              _navRow(FeatherIcons.info, 'What data we store', _showDataInfo),
+              _navRow(
+                FeatherIcons.trash2,
+                'Delete all data',
+                _confirmDeleteAllData,
+                danger: true,
+              ),
+            ]),
+            _buildSection('ABOUT', [
+              const _StaticRow(
+                icon: FeatherIcons.fileText,
+                label: 'Version',
+                value: '1.0.0',
+              ),
+              const _StaticRow(
+                icon: FeatherIcons.map,
+                label: 'Maps & location data',
+                value: 'Powered by Galli Maps',
+              ),
+              _navRow(
+                FeatherIcons.star,
+                'Rate the app',
+                () => _showComingSoon('App rating'),
+              ),
+            ]),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Row(
+      children: [
+        Container(
+          width: 64,
+          height: 64,
+          decoration: const BoxDecoration(
+            color: KharchaColors.primary,
+            shape: BoxShape.circle,
+          ),
+          alignment: Alignment.center,
+          child: const Text(
+            MockUser.initials,
+            style: TextStyle(
+              fontFamily: KharchaTypography.fontFamily,
+              fontSize: 22,
+              fontWeight: FontWeight.w700,
+              color: Colors.white,
+            ),
+          ),
+        ),
+        const SizedBox(width: 16),
+        const Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(MockUser.name, style: KharchaTypography.title),
+              SizedBox(height: 2),
+              Text(MockUser.memberSince, style: KharchaTypography.caption),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStreakSection() {
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: KharchaColors.surface,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Text(
+                '🔥 ${MockStreak.currentStreak}-day streak',
+                style: KharchaTypography.title,
+              ),
+              SizedBox(width: 8),
+              Text(
+                'Best: ${MockStreak.longestStreak} days',
+                style: KharchaTypography.caption,
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 72,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: mockBadges.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 12),
+              itemBuilder: (context, index) {
+                final badge = mockBadges[index];
+                final color = badge.earned
+                    ? KharchaColors.primary
+                    : KharchaColors.textMuted;
+                return Column(
+                  children: [
+                    Container(
+                      width: 48,
+                      height: 48,
+                      decoration: BoxDecoration(
+                        color: badge.earned
+                            ? KharchaColors.primary.withValues(alpha: 0.15)
+                            : KharchaColors.background,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Icon(badge.icon, size: 20, color: color),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: 64,
+                      child: Text(
+                        badge.label,
+                        textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: KharchaTypography.tagLabel.copyWith(color: color),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSection(String title, List<Widget> rows) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8, left: 4),
+            child: Text(title, style: KharchaTypography.tagLabel),
+          ),
+          Container(
+            decoration: BoxDecoration(
+              color: KharchaColors.surface,
+              borderRadius: BorderRadius.circular(16),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Column(children: rows),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _toggleRow(
+    IconData icon,
+    String label,
+    bool value,
+    ValueChanged<bool> onChanged,
+  ) {
+    return _RowShell(
+      icon: icon,
+      label: label,
+      trailing: Switch(
+        value: value,
+        onChanged: onChanged,
+        activeTrackColor: KharchaColors.primary,
+      ),
+    );
+  }
+
+  Widget _valueRow(
+    IconData icon,
+    String label,
+    String value,
+    VoidCallback onTap,
+  ) {
+    return InkWell(
+      onTap: onTap,
+      child: _RowShell(
+        icon: icon,
+        label: label,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(value, style: KharchaTypography.caption),
+            const SizedBox(width: 4),
+            const Icon(
+              FeatherIcons.chevronRight,
+              size: 16,
+              color: KharchaColors.textMuted,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _navRow(
+    IconData icon,
+    String label,
+    VoidCallback onTap, {
+    bool danger = false,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      child: _RowShell(
+        icon: icon,
+        label: label,
+        labelColor: danger ? KharchaColors.danger : null,
+        iconColor: danger ? KharchaColors.danger : null,
+        trailing: Icon(
+          FeatherIcons.chevronRight,
+          size: 16,
+          color: danger ? KharchaColors.danger : KharchaColors.textMuted,
+        ),
+      ),
+    );
+  }
+}
+
+class _RowShell extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Widget trailing;
+  final Color? labelColor;
+  final Color? iconColor;
+
+  const _RowShell({
+    required this.icon,
+    required this.label,
+    required this.trailing,
+    this.labelColor,
+    this.iconColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 14),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: iconColor ?? KharchaColors.textSecondary),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              label,
+              style: KharchaTypography.body.copyWith(
+                color: labelColor ?? KharchaColors.textPrimary,
+              ),
+            ),
+          ),
+          trailing,
+        ],
+      ),
+    );
+  }
+}
+
+class _StaticRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String value;
+
+  const _StaticRow({required this.icon, required this.label, required this.value});
+
+  @override
+  Widget build(BuildContext context) {
+    return _RowShell(
+      icon: icon,
+      label: label,
+      trailing: Text(value, style: KharchaTypography.caption),
+    );
+  }
+}

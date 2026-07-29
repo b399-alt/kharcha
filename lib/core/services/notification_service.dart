@@ -1,0 +1,154 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/data/latest_all.dart' as tz_data;
+import 'package:timezone/timezone.dart' as tz;
+
+const _endOfDayNotificationId = 9001;
+const _weeklyDigestNotificationId = 9002;
+
+class NotificationService {
+  NotificationService._();
+
+  static final instance = NotificationService._();
+
+  final _plugin = FlutterLocalNotificationsPlugin();
+  void Function(String payload)? _onTapped;
+  bool _initialized = false;
+  bool _tzInitialized = false;
+
+  /// Runs the real platform initialize() exactly once. Safe to call from
+  /// multiple places (GeofenceManager on permission grant, Budget Setup
+  /// screen when scheduling toggles) - later callers just get a no-op
+  /// unless they're the first to arrive.
+  Future<void> ensureInitialized({
+    void Function(String payload)? onNotificationTapped,
+  }) async {
+    if (onNotificationTapped != null) _onTapped = onNotificationTapped;
+    if (_initialized) return;
+    _initialized = true;
+
+    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    const settings = InitializationSettings(android: androidSettings);
+
+    await _plugin.initialize(
+      settings: settings,
+      onDidReceiveNotificationResponse: (response) {
+        final payload = response.payload;
+        if (payload != null) _onTapped?.call(payload);
+      },
+    );
+
+    // Android 13+ requires this as a separate runtime permission request;
+    // it is a no-op on older versions.
+    await _plugin
+        .resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>()
+        ?.requestNotificationsPermission();
+  }
+
+  /// Back-compat alias used by GeofenceManager.
+  Future<void> init({void Function(String payload)? onNotificationTapped}) {
+    return ensureInitialized(onNotificationTapped: onNotificationTapped);
+  }
+
+  Future<void> showSpendPrompt({
+    required int id,
+    required String title,
+    required String body,
+    required String payload,
+  }) async {
+    const androidDetails = AndroidNotificationDetails(
+      'geofence_exit_channel',
+      'Spending Prompts',
+      channelDescription:
+          'Notifications asking how much you spent after leaving a place',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const details = NotificationDetails(android: androidDetails);
+
+    await _plugin.show(
+      id: id,
+      title: title,
+      body: body,
+      notificationDetails: details,
+      payload: payload,
+    );
+  }
+
+  void _ensureTimezone() {
+    if (_tzInitialized) return;
+    tz_data.initializeTimeZones();
+    // No device-timezone-detection package wired up; Kathmandu is a
+    // reasonable fixed default for this Nepal-focused app.
+    tz.setLocalLocation(tz.getLocation('Asia/Kathmandu'));
+    _tzInitialized = true;
+  }
+
+  tz.TZDateTime _nextInstanceOfTime(int hour, int minute) {
+    final now = tz.TZDateTime.now(tz.local);
+    var scheduled =
+        tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    if (scheduled.isBefore(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+    return scheduled;
+  }
+
+  tz.TZDateTime _nextInstanceOfSunday(int hour, int minute) {
+    var scheduled = _nextInstanceOfTime(hour, minute);
+    while (scheduled.weekday != DateTime.sunday) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+    return scheduled;
+  }
+
+  /// Schedules (or cancels) a daily 8 PM "today's summary" notification.
+  Future<void> setEndOfDaySummaryEnabled(bool enabled) async {
+    await ensureInitialized();
+    await _plugin.cancel(id: _endOfDayNotificationId);
+    if (!enabled) return;
+
+    _ensureTimezone();
+    const androidDetails = AndroidNotificationDetails(
+      'daily_summary_channel',
+      'Daily Summary',
+      channelDescription: "Your end-of-day spending summary",
+      importance: Importance.defaultImportance,
+    );
+
+    await _plugin.zonedSchedule(
+      id: _endOfDayNotificationId,
+      title: "Today's summary is ready",
+      body: 'See what you spent today in Kharcha.',
+      scheduledDate: _nextInstanceOfTime(20, 0),
+      notificationDetails: const NotificationDetails(android: androidDetails),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+  }
+
+  /// Schedules (or cancels) a weekly Sunday 9 AM digest notification.
+  Future<void> setWeeklyDigestEnabled(bool enabled) async {
+    await ensureInitialized();
+    await _plugin.cancel(id: _weeklyDigestNotificationId);
+    if (!enabled) return;
+
+    _ensureTimezone();
+    const androidDetails = AndroidNotificationDetails(
+      'weekly_digest_channel',
+      'Weekly Digest',
+      channelDescription: 'Your weekly spending digest',
+      importance: Importance.defaultImportance,
+    );
+
+    await _plugin.zonedSchedule(
+      id: _weeklyDigestNotificationId,
+      title: 'Your weekly digest',
+      body: 'See how this week compared to last week in Kharcha.',
+      scheduledDate: _nextInstanceOfSunday(9, 0),
+      notificationDetails: const NotificationDetails(android: androidDetails),
+      androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.dayOfWeekAndTime,
+    );
+  }
+}
