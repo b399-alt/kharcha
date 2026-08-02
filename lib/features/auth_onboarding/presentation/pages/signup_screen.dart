@@ -11,6 +11,41 @@ import 'budget_onboarding_screen.dart';
 // something@something.tld check, not full RFC 5322.
 final _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
+// Mirrors the backend's RESPECTED_EMAIL_DOMAINS in server/routes/auth.js.
+// A format-only check (something@something.tld) lets through throwaway
+// domains like "@we.com" that aren't real inboxes - restricting signup to
+// known major providers is a stronger, if imperfect, signal that the
+// address is real and reachable.
+const _respectedEmailDomains = {
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.co.in',
+  'ymail.com',
+  'hotmail.com',
+  'hotmail.co.uk',
+  'outlook.com',
+  'outlook.co.uk',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'protonmail.com',
+  'proton.me',
+  'zoho.com',
+  'gmx.com',
+  'yandex.com',
+  'mail.com',
+};
+
+bool _isRespectedEmailDomain(String email) {
+  final domain = email.split('@').last.toLowerCase();
+  return _respectedEmailDomains.contains(domain);
+}
+
 class SignUpScreen extends StatefulWidget {
   const SignUpScreen({super.key});
 
@@ -130,6 +165,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             if (email.isEmpty) return 'Enter your email.';
                             if (!_emailPattern.hasMatch(email)) {
                               return 'Enter a valid email address.';
+                            }
+                            if (!_isRespectedEmailDomain(email)) {
+                              return 'Use a Gmail, Yahoo, Outlook/Hotmail, iCloud, or '
+                                  'other major email provider.';
                             }
                             return null;
                           },

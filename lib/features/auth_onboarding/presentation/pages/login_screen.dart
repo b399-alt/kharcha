@@ -126,11 +126,18 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ),
                 ],
-                const Spacer(),
+                const SizedBox(height: 16),
                 Center(
                   child: TextButton(
                     onPressed: _isSubmitting ? null : _goToSignUp,
-                    child: const Text("Don't have an account? Sign up"),
+                    child: Text(
+                      "Don't have an account? Sign up",
+                      style: KharchaTypography.body.copyWith(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                        color: KharchaColors.primary,
+                      ),
+                    ),
                   ),
                 ),
               ],

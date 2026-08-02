@@ -16,6 +16,7 @@ import '../../../../shared/widgets/budget_alert_banner.dart';
 import '../../../../shared/widgets/budget_progress_bar.dart';
 import '../../../../shared/widgets/category_pill.dart';
 import '../../../../shared/widgets/transaction_row.dart';
+import '../../../../shared/widgets/user_avatar.dart';
 import '../../../../shared/widgets/weekly_bar_chart.dart';
 
 const _viewFilters = ['All', 'Personal', 'Work', 'Family'];
@@ -237,14 +238,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildGreetingRow() {
+    final user = AuthController.instance.currentUser;
+    final name = user?.name ?? 'Guest';
+
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        UserAvatar(name: name, photoBase64: user?.photoBase64, size: 40),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(_greeting, style: KharchaTypography.titleLarge),
+              const SizedBox(height: 2),
+              Text(
+                name,
+                style: KharchaTypography.body.copyWith(fontWeight: FontWeight.w600),
+              ),
               const SizedBox(height: 4),
               Text(_formattedDate, style: KharchaTypography.caption),
             ],

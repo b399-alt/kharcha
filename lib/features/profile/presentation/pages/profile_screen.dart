@@ -1,5 +1,3 @@
-import 'dart:convert';
-import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
@@ -9,7 +7,7 @@ import '../../../../core/services/currency_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
-import '../../../../shared/utils/transaction_stats.dart';
+import '../../../../shared/widgets/user_avatar.dart';
 import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
@@ -193,8 +191,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
           children: [
             _buildHeader(),
             const SizedBox(height: 24),
-            _buildStreakSection(),
-            const SizedBox(height: 24),
             _buildSection('TRACKING', [
               _toggleRow(
                 FeatherIcons.mapPin,
@@ -365,33 +361,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     final row = Row(
       children: [
-        Container(
-          width: 64,
-          height: 64,
-          decoration: const BoxDecoration(
-            color: KharchaColors.primary,
-            shape: BoxShape.circle,
-          ),
-          alignment: Alignment.center,
-          child: photoBase64 == null
-              ? Text(
-                  _initialsFor(name),
-                  style: const TextStyle(
-                    fontFamily: KharchaTypography.fontFamily,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w700,
-                    color: Colors.white,
-                  ),
-                )
-              : ClipOval(
-                  child: Image.memory(
-                    _decodePhoto(photoBase64),
-                    width: 64,
-                    height: 64,
-                    fit: BoxFit.cover,
-                  ),
-                ),
-        ),
+        UserAvatar(name: name, photoBase64: photoBase64, size: 64),
         const SizedBox(width: 16),
         Expanded(
           child: Column(
@@ -421,86 +391,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
       },
       borderRadius: BorderRadius.circular(16),
       child: row,
-    );
-  }
-
-  String _initialsFor(String name) {
-    final parts =
-        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
-    if (parts.isEmpty) return '?';
-    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
-  }
-
-  Uint8List _decodePhoto(String dataUri) {
-    final commaIndex = dataUri.indexOf(',');
-    final base64Part = commaIndex == -1 ? dataUri : dataUri.substring(commaIndex + 1);
-    return base64Decode(base64Part);
-  }
-
-  Widget _buildStreakSection() {
-    return ListenableBuilder(
-      listenable: TransactionStore.instance,
-      builder: (context, _) {
-        final all = TransactionStore.instance.transactions;
-        final budget = AuthController.instance.currentUser?.monthlyBudget ?? 0;
-        final badges = computeBadges(all, monthlyBudget: budget);
-
-        return Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: KharchaColors.surface,
-            borderRadius: BorderRadius.circular(16),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Badges', style: KharchaTypography.title),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 72,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  itemCount: badges.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 12),
-                  itemBuilder: (context, index) {
-                    final badge = badges[index];
-                    final color = badge.earned
-                        ? KharchaColors.primary
-                        : KharchaColors.textMuted;
-                    return Column(
-                      children: [
-                        Container(
-                          width: 48,
-                          height: 48,
-                          decoration: BoxDecoration(
-                            color: badge.earned
-                                ? KharchaColors.primary.withValues(alpha: 0.15)
-                                : KharchaColors.background,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Icon(badge.icon, size: 20, color: color),
-                        ),
-                        const SizedBox(height: 6),
-                        SizedBox(
-                          width: 64,
-                          child: Text(
-                            badge.label,
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: KharchaTypography.tagLabel.copyWith(color: color),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ),
-            ],
-          ),
-        );
-      },
     );
   }
 

@@ -30,12 +30,6 @@ const kExpenseTypeOptions = [
     fg: KharchaColors.tagWorkText,
   ),
   ExpenseTypeOption(
-    key: 'official',
-    label: 'Official',
-    bg: KharchaColors.tagOfficialBg,
-    fg: KharchaColors.tagOfficialText,
-  ),
-  ExpenseTypeOption(
     key: 'business',
     label: 'Business',
     bg: KharchaColors.tagBusinessBg,

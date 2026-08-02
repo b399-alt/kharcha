@@ -398,9 +398,9 @@ void main() {
       // bypassing Login/Signup), so Profile falls back to its "not signed
       // in" display rather than a real user's name.
       expect(find.text('Guest'), findsOneWidget);
-      // Streak display was removed (user feedback: maintaining a streak
-      // isn't the point of the app) - badges section still renders.
-      expect(find.text('Badges'), findsOneWidget);
+      // Streak display and Badges section were both removed (user
+      // feedback: neither is the point of the app).
+      expect(find.text('Badges'), findsNothing);
 
       // Toggle a switch.
       await tester.tap(find.byType(Switch).first);
@@ -417,7 +417,7 @@ void main() {
       final profileList = find.byKey(const Key('profileScrollView'));
 
       // Scroll down enough to reveal the TRACKING section.
-      await tester.drag(profileList, const Offset(0, -400));
+      await tester.drag(profileList, const Offset(0, -260));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 

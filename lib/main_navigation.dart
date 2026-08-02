@@ -17,8 +17,34 @@ class MainNavigation extends StatefulWidget {
 
 class _MainNavigationState extends State<MainNavigation> {
   int _selectedIndex = 0;
+  // Tracks tabs in visit order so the Android back gesture/button steps
+  // back through actual navigation history (e.g. Home -> History -> Profile,
+  // back goes to History, back again goes to Home) instead of always
+  // landing on Home or - worse, since tab switches don't push routes onto
+  // the Navigator - immediately minimizing the app from any non-Home tab.
+  final List<int> _tabHistory = [0];
 
-  void _goToHistory() => setState(() => _selectedIndex = 2);
+  void _selectTab(int index) {
+    if (index == _selectedIndex) return;
+    setState(() {
+      _selectedIndex = index;
+      _tabHistory
+        ..remove(index)
+        ..add(index);
+    });
+  }
+
+  void _goToHistory() => _selectTab(2);
+
+  /// Returns true if it handled the back navigation itself (stepped to the
+  /// previous tab); false means there's nowhere left to go, so the system
+  /// should handle it as normal (exit/minimize).
+  bool _handleBack() {
+    if (_tabHistory.length <= 1) return false;
+    _tabHistory.removeLast();
+    setState(() => _selectedIndex = _tabHistory.last);
+    return true;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -30,9 +56,16 @@ class _MainNavigationState extends State<MainNavigation> {
     // through each screen individually. IndexedStack still preserves each
     // tab's own scroll position/local state across these rebuilds since the
     // widget types stay the same at each position.
-    return ListenableBuilder(
-      listenable: CurrencyController.instance,
-      builder: (context, _) => _buildScaffold(),
+    return PopScope(
+      canPop: _tabHistory.length <= 1,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _handleBack();
+      },
+      child: ListenableBuilder(
+        listenable: CurrencyController.instance,
+        builder: (context, _) => _buildScaffold(),
+      ),
     );
   }
 
@@ -70,25 +103,25 @@ class _MainNavigationState extends State<MainNavigation> {
                   icon: FeatherIcons.home,
                   label: 'Home',
                   selected: _selectedIndex == 0,
-                  onTap: () => setState(() => _selectedIndex = 0),
+                  onTap: () => _selectTab(0),
                 ),
                 _NavItem(
                   icon: FeatherIcons.map,
                   label: 'Map',
                   selected: _selectedIndex == 1,
-                  onTap: () => setState(() => _selectedIndex = 1),
+                  onTap: () => _selectTab(1),
                 ),
                 _NavItem(
                   icon: FeatherIcons.list,
                   label: 'History',
                   selected: _selectedIndex == 2,
-                  onTap: () => setState(() => _selectedIndex = 2),
+                  onTap: () => _selectTab(2),
                 ),
                 _NavItem(
                   icon: FeatherIcons.user,
                   label: 'Profile',
                   selected: _selectedIndex == 3,
-                  onTap: () => setState(() => _selectedIndex = 3),
+                  onTap: () => _selectTab(3),
                 ),
               ],
             ),

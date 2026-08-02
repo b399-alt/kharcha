@@ -11,6 +11,37 @@ const router = express.Router();
 // without rejecting real addresses.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+// Mirrors the Flutter client's _respectedEmailDomains in signup_screen.dart.
+// Format-only checks let through throwaway domains like "@we.com" that
+// aren't real inboxes - restricting signup to known major providers is a
+// stronger (if imperfect) signal the address is real and reachable. Login
+// is intentionally NOT restricted by this - an already-existing account
+// must still be able to sign in regardless of its email's domain.
+const RESPECTED_EMAIL_DOMAINS = new Set([
+  'gmail.com',
+  'googlemail.com',
+  'yahoo.com',
+  'yahoo.co.uk',
+  'yahoo.co.in',
+  'ymail.com',
+  'hotmail.com',
+  'hotmail.co.uk',
+  'outlook.com',
+  'outlook.co.uk',
+  'live.com',
+  'msn.com',
+  'icloud.com',
+  'me.com',
+  'mac.com',
+  'aol.com',
+  'protonmail.com',
+  'proton.me',
+  'zoho.com',
+  'gmx.com',
+  'yandex.com',
+  'mail.com',
+]);
+
 function signToken(user) {
   return jwt.sign(
     { sub: user._id.toString() },
@@ -43,6 +74,12 @@ router.post('/signup', async (req, res) => {
   const normalizedEmail = String(email).toLowerCase().trim();
   if (!EMAIL_PATTERN.test(normalizedEmail)) {
     return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  const emailDomain = normalizedEmail.split('@')[1];
+  if (!RESPECTED_EMAIL_DOMAINS.has(emailDomain)) {
+    return res.status(400).json({
+      error: 'Use a Gmail, Yahoo, Outlook/Hotmail, iCloud, or other major email provider.',
+    });
   }
 
   const budget = Number(monthlyBudget);

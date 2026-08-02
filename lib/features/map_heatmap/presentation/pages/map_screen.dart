@@ -275,24 +275,6 @@ class _MapScreenState extends State<MapScreen> {
                 ),
               ],
             ),
-            if (spots.isEmpty)
-              Positioned(
-                left: 16,
-                right: 16,
-                bottom: 16,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                  decoration: BoxDecoration(
-                    color: KharchaColors.background.withValues(alpha: 0.85),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Text(
-                    'GPS-stamped expenses will show up here as pins once '
-                    'Kharcha detects a real visit.',
-                    style: KharchaTypography.caption,
-                  ),
-                ),
-              ),
             if (_locatingFailed)
               Positioned(
                 top: 12,
