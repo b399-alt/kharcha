@@ -51,7 +51,17 @@ class GalliGeocodingService {
       final municipality = (data['municipality'] as String?)?.trim() ?? '';
       final district = (data['district'] as String?)?.trim() ?? '';
 
+      // When Galli has an actual point-of-interest tagged at this
+      // coordinate, its name (e.g. "Himalayan Java") is far more specific
+      // than `place`/`generalName`, which are usually just the
+      // neighbourhood/tole name (e.g. "Kaulastar"). `pois.location` is a
+      // comma-separated string starting with the business name itself.
+      final pois = data['pois'] as Map<String, dynamic>?;
+      final poiLocation = (pois?['location'] as String?)?.trim() ?? '';
+      final poiName = poiLocation.isEmpty ? '' : poiLocation.split(',').first.trim();
+
       final placeName = [
+        poiName,
         place,
         generalName,
         roadName,

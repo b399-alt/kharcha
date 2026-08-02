@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:flutter_map/flutter_map.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:latlong2/latlong.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/storage/hive_setup.dart';
@@ -11,53 +13,42 @@ import '../../../../shared/utils/format.dart';
 import '../../../../shared/widgets/transaction_row.dart';
 
 const _routeFilters = ['Today', 'This Week', 'This Month'];
+const _kathmandu = LatLng(27.7172, 85.3240);
 
-class _UnspentStop {
+/// One real visited place, aggregated from every GPS-stamped transaction at
+/// that place - a location spends might return to more than once.
+class _LocationSpot {
   final String placeName;
-  final String area;
-  final String time;
+  final LatLng point;
+  double total;
+  int visits;
 
-  const _UnspentStop({
-    required this.placeName,
-    required this.area,
-    required this.time,
-  });
+  _LocationSpot({required this.placeName, required this.point})
+      : total = 0,
+        visits = 0;
 }
 
-const _mockUnspentStops = [
-  _UnspentStop(
-    placeName: 'Nagarkot Viewpoint Cafe',
-    area: 'Bhaktapur',
-    time: '4:10 PM',
-  ),
-];
-
-Color _heatColor(HeatIntensity intensity) {
-  switch (intensity) {
-    case HeatIntensity.high:
-    case HeatIntensity.mediumHigh:
-      return KharchaColors.danger;
-    case HeatIntensity.medium:
-      return KharchaColors.warning;
-    case HeatIntensity.lowMedium:
-    case HeatIntensity.low:
-      return KharchaColors.primary;
+List<_LocationSpot> _spotsFrom(List<Transaction> transactions) {
+  final byPlace = <String, _LocationSpot>{};
+  for (final t in transactions) {
+    if (!t.hasGpsStamp) continue;
+    final spot = byPlace.putIfAbsent(
+      t.placeName,
+      () => _LocationSpot(
+        placeName: t.placeName,
+        point: LatLng(t.latitude!, t.longitude!),
+      ),
+    );
+    spot.total += t.amount;
+    spot.visits += 1;
   }
+  return byPlace.values.toList();
 }
 
-double _heatRadius(HeatIntensity intensity) {
-  switch (intensity) {
-    case HeatIntensity.high:
-      return 48;
-    case HeatIntensity.mediumHigh:
-      return 38;
-    case HeatIntensity.medium:
-      return 30;
-    case HeatIntensity.lowMedium:
-      return 24;
-    case HeatIntensity.low:
-      return 18;
-  }
+Color _heatColor(double fraction) {
+  if (fraction >= 0.7) return KharchaColors.danger;
+  if (fraction >= 0.35) return KharchaColors.warning;
+  return KharchaColors.primary;
 }
 
 class MapScreen extends StatefulWidget {
@@ -68,9 +59,7 @@ class MapScreen extends StatefulWidget {
 }
 
 class _MapScreenState extends State<MapScreen> {
-  bool _showHeatmap = true;
   String _routeFilter = 'Today';
-  final List<HistoryEntry> _mockEntries = List.of(mockHistoryEntries);
 
   List<HistoryEntry> _filterByRoute(List<HistoryEntry> entries) {
     return entries.where((entry) {
@@ -81,6 +70,31 @@ class _MapScreenState extends State<MapScreen> {
         _ => true,
       };
     }).toList();
+  }
+
+  void _showSpotDetail(_LocationSpot spot) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: KharchaColors.surfaceElevated,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (context) => Padding(
+        padding: const EdgeInsets.fromLTRB(24, 24, 24, 40),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(spot.placeName, style: KharchaTypography.title),
+            const SizedBox(height: 8),
+            Text(
+              '${spot.visits} ${spot.visits == 1 ? 'visit' : 'visits'} · ${formatRs(spot.total)} total',
+              style: KharchaTypography.caption,
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -100,7 +114,16 @@ class _MapScreenState extends State<MapScreen> {
                 ],
               ),
             ),
-            Expanded(flex: 55, child: _buildMapArea()),
+            Expanded(
+              flex: 55,
+              child: ValueListenableBuilder<Box<Transaction>>(
+                valueListenable:
+                    Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
+                builder: (context, box, _) {
+                  return _buildMapArea(_spotsFrom(box.values.toList()));
+                },
+              ),
+            ),
             Expanded(flex: 45, child: _buildRoutePanel()),
           ],
         ),
@@ -108,85 +131,93 @@ class _MapScreenState extends State<MapScreen> {
     );
   }
 
-  Widget _buildMapArea() {
+  Widget _buildMapArea(List<_LocationSpot> spots) {
+    final center = spots.isEmpty
+        ? _kathmandu
+        : LatLng(
+            spots.map((s) => s.point.latitude).reduce((a, b) => a + b) / spots.length,
+            spots.map((s) => s.point.longitude).reduce((a, b) => a + b) / spots.length,
+          );
+    final maxTotal = spots.isEmpty
+        ? 1.0
+        : spots.map((s) => s.total).reduce((a, b) => a > b ? a : b);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(20),
-        child: Container(
-          color: KharchaColors.surface,
-          child: Stack(
-            children: [
-              Positioned.fill(child: _buildSpotsOverlay()),
-              Positioned(
-                top: 12,
-                left: 12,
-                child: _buildViewToggle(),
+        child: Stack(
+          children: [
+            FlutterMap(
+              options: MapOptions(
+                initialCenter: center,
+                initialZoom: spots.isEmpty ? 12 : 14,
               ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSpotsOverlay() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return Stack(
-          children: mockHeatmapSpots.map((spot) {
-            final left = spot.x * constraints.maxWidth;
-            final top = spot.y * constraints.maxHeight;
-            return _showHeatmap
-                ? Positioned(
-                    left: left - _heatRadius(spot.intensity),
-                    top: top - _heatRadius(spot.intensity),
-                    child: _HeatBlob(spot: spot),
-                  )
-                : Positioned(
-                    left: left - 30,
-                    top: top - 14,
-                    child: _MarkerBubble(spot: spot),
-                  );
-          }).toList(),
-        );
-      },
-    );
-  }
-
-  Widget _buildViewToggle() {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: KharchaColors.background.withValues(alpha: 0.85),
-        borderRadius: BorderRadius.circular(999),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _toggleChip('Heatmap', _showHeatmap, () => setState(() => _showHeatmap = true)),
-          _toggleChip('Markers', !_showHeatmap, () => setState(() => _showHeatmap = false)),
-        ],
-      ),
-    );
-  }
-
-  Widget _toggleChip(String label, bool selected, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: selected ? KharchaColors.primary : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
-        ),
-        child: Text(
-          label,
-          style: KharchaTypography.caption.copyWith(
-            color: selected ? Colors.white : KharchaColors.textSecondary,
-            fontWeight: FontWeight.w600,
-          ),
+              children: [
+                TileLayer(
+                  urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                  userAgentPackageName: 'com.shubham.np.kharcha2',
+                ),
+                CircleLayer(
+                  circles: spots.map((spot) {
+                    final fraction = spot.total / maxTotal;
+                    return CircleMarker(
+                      point: spot.point,
+                      radius: 20 + fraction * 24,
+                      useRadiusInMeter: false,
+                      color: _heatColor(fraction).withValues(alpha: 0.35),
+                      borderColor: _heatColor(fraction),
+                      borderStrokeWidth: 2,
+                    );
+                  }).toList(),
+                ),
+                MarkerLayer(
+                  markers: spots.map((spot) {
+                    final fraction = spot.total / maxTotal;
+                    return Marker(
+                      point: spot.point,
+                      width: 32,
+                      height: 32,
+                      child: GestureDetector(
+                        onTap: () => _showSpotDetail(spot),
+                        child: Icon(
+                          FeatherIcons.mapPin,
+                          color: _heatColor(fraction),
+                          size: 28,
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+                RichAttributionWidget(
+                  attributions: [
+                    TextSourceAttribution(
+                      'OpenStreetMap contributors',
+                      onTap: () {},
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            if (spots.isEmpty)
+              Positioned(
+                left: 16,
+                right: 16,
+                bottom: 16,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: KharchaColors.background.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: const Text(
+                    'GPS-stamped expenses will show up here as pins once '
+                    'Kharcha detects a real visit.',
+                    style: KharchaTypography.caption,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -240,16 +271,11 @@ class _MapScreenState extends State<MapScreen> {
             child: ValueListenableBuilder<Box<Transaction>>(
               valueListenable: Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
               builder: (context, box, _) {
-                final persisted = box.values
-                    .map((t) => HistoryEntry(transaction: t, isPersisted: true))
-                    .toList();
-                final combined = [...persisted, ..._mockEntries];
-                final filtered = _filterByRoute(combined)
+                final entries = box.values.map((t) => HistoryEntry(transaction: t)).toList();
+                final filtered = _filterByRoute(entries)
                   ..sort((a, b) => b.date.compareTo(a.date));
 
-                final showUnspent = _routeFilter == 'Today';
-
-                if (filtered.isEmpty && !showUnspent) {
+                if (filtered.isEmpty) {
                   return const Center(
                     child: Text(
                       'No stops in this range yet.',
@@ -260,122 +286,13 @@ class _MapScreenState extends State<MapScreen> {
 
                 return ListView(
                   padding: const EdgeInsets.only(bottom: 16),
-                  children: [
-                    ...filtered.map(
-                      (entry) => TransactionRow(transaction: entry.transaction),
-                    ),
-                    if (showUnspent)
-                      ..._mockUnspentStops.map((stop) => _UnspentRow(stop: stop)),
-                  ],
+                  children: filtered
+                      .map((entry) => TransactionRow(transaction: entry.transaction))
+                      .toList(),
                 );
               },
             ),
           ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HeatBlob extends StatelessWidget {
-  final HeatmapSpot spot;
-
-  const _HeatBlob({required this.spot});
-
-  @override
-  Widget build(BuildContext context) {
-    final radius = _heatRadius(spot.intensity);
-    final color = _heatColor(spot.intensity);
-    return SizedBox(
-      width: radius * 2,
-      height: radius * 2,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          gradient: RadialGradient(
-            colors: [color.withValues(alpha: 0.55), color.withValues(alpha: 0.0)],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _MarkerBubble extends StatelessWidget {
-  final HeatmapSpot spot;
-
-  const _MarkerBubble({required this.spot});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: _heatColor(spot.intensity),
-        borderRadius: BorderRadius.circular(999),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.3),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Text(
-        formatRs(spot.total),
-        style: KharchaTypography.tagLabel.copyWith(color: Colors.white),
-      ),
-    );
-  }
-}
-
-class _UnspentRow extends StatelessWidget {
-  final _UnspentStop stop;
-
-  const _UnspentRow({required this.stop});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 10),
-      child: Row(
-        children: [
-          Container(
-            width: 40,
-            height: 40,
-            decoration: BoxDecoration(
-              color: KharchaColors.background,
-              borderRadius: BorderRadius.circular(12),
-            ),
-            child: const Icon(
-              FeatherIcons.mapPin,
-              size: 18,
-              color: KharchaColors.textMuted,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  stop.placeName,
-                  style: KharchaTypography.body.copyWith(
-                    color: KharchaColors.textMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '${stop.area} · ${stop.time}',
-                  style: KharchaTypography.caption.copyWith(
-                    color: KharchaColors.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Text('—', style: KharchaTypography.body.copyWith(color: KharchaColors.textMuted)),
         ],
       ),
     );

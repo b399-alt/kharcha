@@ -7,12 +7,14 @@ class AuthUser {
   final String id;
   final String name;
   final String email;
+  final double monthlyBudget;
   final DateTime createdAt;
 
   const AuthUser({
     required this.id,
     required this.name,
     required this.email,
+    required this.monthlyBudget,
     required this.createdAt,
   });
 
@@ -21,6 +23,7 @@ class AuthUser {
       id: json['id'] as String,
       name: json['name'] as String,
       email: json['email'] as String,
+      monthlyBudget: (json['monthlyBudget'] as num?)?.toDouble() ?? 0,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
   }
@@ -86,11 +89,13 @@ class AuthController extends ChangeNotifier {
     required String name,
     required String email,
     required String password,
+    double monthlyBudget = 0,
   }) {
     return _authRequest('/api/auth/signup', {
       'name': name,
       'email': email,
       'password': password,
+      'monthlyBudget': monthlyBudget,
     });
   }
 
@@ -101,7 +106,50 @@ class AuthController extends ChangeNotifier {
     });
   }
 
-  Future<void> _authRequest(String path, Map<String, String> body) async {
+  /// Updates the signed-in user's monthly budget on the server and reflects
+  /// it in [currentUser] immediately. Throws [AuthException] on failure -
+  /// callers (Budget Setup) should keep showing the previous value if this
+  /// throws, rather than optimistically assuming it saved.
+  Future<void> updateBudget(double monthlyBudget) async {
+    final token = await _storage.read(key: _tokenKey);
+    if (token == null) {
+      throw const AuthException('You need to be logged in to update your budget.');
+    }
+
+    http.Response response;
+    try {
+      response = await http
+          .put(
+            Uri.parse('$_baseUrl/api/auth/budget'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({'monthlyBudget': monthlyBudget}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Check your internet connection and try again.',
+      );
+    }
+
+    late final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw const AuthException('Unexpected response from the server.');
+    }
+
+    if (response.statusCode >= 400) {
+      throw AuthException(decoded['error'] as String? ?? 'Something went wrong.');
+    }
+
+    currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  Future<void> _authRequest(String path, Map<String, dynamic> body) async {
     http.Response response;
     try {
       response = await http

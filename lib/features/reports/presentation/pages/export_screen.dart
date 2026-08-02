@@ -174,7 +174,7 @@ class _ExportScreenState extends State<ExportScreen> {
           valueListenable:
               Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
           builder: (context, box, _) {
-            final combined = [...box.values, ...mockTransactions];
+            final combined = box.values.toList();
             final filtered = _filtered(combined);
             final rows = _grouped(filtered);
             final total = filtered.fold<double>(0, (s, t) => s + t.amount);

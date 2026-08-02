@@ -27,7 +27,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _dateFilter = 'All';
   String _typeFilter = 'All Types';
   DateTimeRange? _customRange;
-  final List<HistoryEntry> _mockEntries = List.of(mockHistoryEntries);
   final _repository = TransactionRepository();
 
   List<HistoryEntry> _filterEntries(List<HistoryEntry> entries) {
@@ -86,21 +85,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
     setState(() => _dateFilter = filter);
   }
 
-  void _deleteEntry(HistoryEntry entry) {
-    if (entry.isPersisted) {
-      _repository.delete(entry.transaction.id);
-    } else {
-      setState(() => _mockEntries.remove(entry));
-    }
-  }
+  void _deleteEntry(HistoryEntry entry) => _repository.delete(entry.transaction.id);
 
   Future<void> _editEntry(HistoryEntry entry) async {
-    if (!entry.isPersisted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Demo entries can't be edited.")),
-      );
-      return;
-    }
     final updated = await showAddManualExpenseScreen(
       context,
       existing: entry.transaction,
@@ -219,15 +206,14 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   HiveBoxes.transactions,
                 ).listenable(),
                 builder: (context, box, _) {
-                  final persisted = box.values
-                      .map((t) => HistoryEntry(transaction: t, isPersisted: true))
+                  final entries = box.values
+                      .map((t) => HistoryEntry(transaction: t))
                       .toList();
-                  final combined = [...persisted, ..._mockEntries];
-                  final filtered = _filterEntries(combined);
+                  final filtered = _filterEntries(entries);
                   final groups = _groupedEntries(filtered);
 
                   return filtered.isEmpty
-                      ? const _EmptyState()
+                      ? _EmptyState(hasAnyExpenses: entries.isNotEmpty)
                       : ListView(
                       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
                       children: groups.map((group) {
@@ -380,30 +366,35 @@ class _DetailRow extends StatelessWidget {
 }
 
 class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+  final bool hasAnyExpenses;
+
+  const _EmptyState({required this.hasAnyExpenses});
 
   @override
   Widget build(BuildContext context) {
-    return const Center(
+    return Center(
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: 32),
+        padding: const EdgeInsets.symmetric(horizontal: 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
+            const Icon(
               FeatherIcons.inbox,
               size: 40,
               color: KharchaColors.textMuted,
             ),
-            SizedBox(height: 16),
+            const SizedBox(height: 16),
             Text(
-              'No expenses here',
+              hasAnyExpenses ? 'No expenses here' : 'No expenses yet',
               style: KharchaTypography.title,
               textAlign: TextAlign.center,
             ),
-            SizedBox(height: 8),
+            const SizedBox(height: 8),
             Text(
-              'Nothing matches this filter yet. Try a different range or type.',
+              hasAnyExpenses
+                  ? 'Nothing matches this filter yet. Try a different range or type.'
+                  : "They'll show up here once Kharcha detects your first "
+                      'visit - or tap + below to add one manually.',
               style: KharchaTypography.caption,
               textAlign: TextAlign.center,
             ),

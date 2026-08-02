@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/notification_service.dart';
-import '../../../../shared/models/mock_data.dart';
 
-Future<void> showBudgetSetupScreen(BuildContext context) {
-  return Navigator.of(context).push(
+/// Returns true if the budget was actually changed, so Profile knows to
+/// refresh its "Set monthly budget" row with the new value.
+Future<bool> showBudgetSetupScreen(BuildContext context) async {
+  final result = await Navigator.of(context).push<bool>(
     MaterialPageRoute(builder: (context) => const BudgetSetupScreen()),
   );
+  return result ?? false;
 }
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
@@ -21,14 +24,12 @@ class BudgetSetupScreen extends StatefulWidget {
 }
 
 class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
-  final _monthlyController =
-      TextEditingController(text: MockBudget.monthly.toStringAsFixed(0));
-  final _weeklyController = TextEditingController(
-    text: MockBudget.weeklyAllowance.toStringAsFixed(0),
+  late final _monthlyController = TextEditingController(
+    text: (AuthController.instance.currentUser?.monthlyBudget ?? 0) == 0
+        ? ''
+        : AuthController.instance.currentUser!.monthlyBudget.toStringAsFixed(0),
   );
-  final _familyController = TextEditingController();
 
-  bool _familyBudgetEnabled = false;
   bool _alertAt80 = true;
   bool _alertWhenExceeded = true;
   bool _weeklyDigest = false;
@@ -39,8 +40,6 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
   @override
   void dispose() {
     _monthlyController.dispose();
-    _weeklyController.dispose();
-    _familyController.dispose();
     super.dispose();
   }
 
@@ -55,14 +54,30 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
   }
 
   Future<void> _save() async {
+    final budget = double.tryParse(_monthlyController.text.trim());
+    if (budget == null || budget < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter a valid monthly budget.')),
+      );
+      return;
+    }
+
     setState(() => _isSaving = true);
-    await Future.delayed(const Duration(milliseconds: 300));
+    try {
+      await AuthController.instance.updateBudget(budget);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+
     if (!mounted) return;
     setState(() => _isSaving = false);
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('Budget settings saved.')),
     );
-    Navigator.of(context).pop();
+    Navigator.of(context).pop(true);
   }
 
   @override
@@ -91,24 +106,14 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
                 child: ListView(
                   children: [
                     _amountField('Monthly budget', _monthlyController),
-                    const SizedBox(height: 16),
-                    _amountField('Weekly allowance', _weeklyController),
-                    const SizedBox(height: 16),
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text('Family budget', style: KharchaTypography.body),
-                        Switch(
-                          value: _familyBudgetEnabled,
-                          onChanged: (v) => setState(() => _familyBudgetEnabled = v),
-                          activeTrackColor: KharchaColors.primary,
-                        ),
-                      ],
+                    const SizedBox(height: 4),
+                    Text(
+                      'Your weekly allowance and category breakdowns are '
+                      'calculated from this automatically.',
+                      style: KharchaTypography.caption.copyWith(
+                        color: KharchaColors.textMuted,
+                      ),
                     ),
-                    if (_familyBudgetEnabled) ...[
-                      const SizedBox(height: 8),
-                      _amountField('Family budget amount', _familyController),
-                    ],
                     const SizedBox(height: 24),
                     const Text('Alerts', style: KharchaTypography.tagLabel),
                     const SizedBox(height: 8),

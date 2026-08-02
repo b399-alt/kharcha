@@ -79,7 +79,97 @@ void main() {
       final tempDir = Directory.systemTemp.createTempSync('kharcha_test_');
       Hive.init(tempDir.path);
       Hive.registerAdapter(TransactionAdapter());
-      await Hive.openBox<Transaction>(HiveBoxes.transactions);
+      final box = await Hive.openBox<Transaction>(HiveBoxes.transactions);
+
+      // The app itself now ships with zero mock data - these are real
+      // fixture transactions seeded directly into the test's Hive box, the
+      // same way a real user's history would look. Today's two entries
+      // deliberately sum to exactly Rs. 1,240 so the currency-conversion
+      // test's expected $9 figure keeps working; "today" and "yesterday"
+      // are read fresh at seed time.
+      final now = DateTime.now();
+      DateTime daysAgo(int days) => DateTime(now.year, now.month, now.day - days);
+
+      await box.putAll({
+        'seed-civil-mall': Transaction(
+          id: 'seed-civil-mall',
+          placeName: 'Civil Mall',
+          area: 'Sundhara, Kathmandu',
+          category: 'shopping',
+          amount: 850,
+          timeStamp: '5:30 PM',
+          expenseType: 'personal',
+          paymentMethod: 'digital',
+          date: daysAgo(0),
+        ),
+        'seed-bhatbhateni': Transaction(
+          id: 'seed-bhatbhateni',
+          placeName: 'Bhatbhateni Supermarket',
+          area: 'Kupandole, Lalitpur',
+          category: 'grocery',
+          amount: 390,
+          timeStamp: '2:45 PM',
+          expenseType: 'personal',
+          paymentMethod: 'cash',
+          date: daysAgo(0),
+        ),
+        'seed-roadhouse': Transaction(
+          id: 'seed-roadhouse',
+          placeName: 'Roadhouse Cafe',
+          area: 'Thamel, Kathmandu',
+          category: 'food',
+          amount: 920,
+          timeStamp: '8:00 PM',
+          expenseType: 'business',
+          paymentMethod: 'digital',
+          clientTag: 'Arjun Sharma – ITC Meeting',
+          date: daysAgo(1),
+        ),
+        'seed-salesberry': Transaction(
+          id: 'seed-salesberry',
+          placeName: 'Salesberry',
+          area: 'Hattisar, Kathmandu',
+          category: 'grocery',
+          amount: 450,
+          timeStamp: '1:15 PM',
+          expenseType: 'work',
+          paymentMethod: 'digital',
+          date: daysAgo(1),
+        ),
+        'seed-himalayan-java': Transaction(
+          id: 'seed-himalayan-java',
+          placeName: 'Himalayan Java',
+          area: 'Thamel, Kathmandu',
+          category: 'food',
+          amount: 320,
+          timeStamp: '11:20 AM',
+          expenseType: 'work',
+          paymentMethod: 'digital',
+          date: daysAgo(3),
+        ),
+        'seed-kalimati': Transaction(
+          id: 'seed-kalimati',
+          placeName: 'Kalimati Vegetable Market',
+          area: 'Kalimati, Kathmandu',
+          category: 'grocery',
+          amount: 360,
+          timeStamp: '7:30 AM',
+          expenseType: 'personal',
+          paymentMethod: 'cash',
+          date: daysAgo(8),
+        ),
+        'seed-pathao': Transaction(
+          id: 'seed-pathao',
+          placeName: 'Pathao Ride',
+          area: 'Baneshwor → Thamel',
+          category: 'transport',
+          amount: 240,
+          timeStamp: '9:05 AM',
+          expenseType: 'personal',
+          paymentMethod: 'digital',
+          date: daysAgo(20),
+        ),
+      });
     });
 
     testWidgets(
@@ -302,10 +392,6 @@ void main() {
       expect(find.text('Map & Heatmap'), findsOneWidget);
       expect(find.text("Today's Route"), findsOneWidget);
 
-      await tester.tap(find.text('Markers'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-
       await tester.tap(find.text('This Week'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
@@ -320,7 +406,10 @@ void main() {
       // bypassing Login/Signup), so Profile falls back to its "not signed
       // in" display rather than a real user's name.
       expect(find.text('Guest'), findsOneWidget);
-      expect(find.text('🔥 6-day streak'), findsOneWidget);
+      // Real, computed streak: the seeded fixture data covers today and
+      // yesterday consecutively, then skips straight to 3 days ago - so
+      // the current streak is exactly 2, not a fixed mock number.
+      expect(find.text('🔥 2-day streak'), findsOneWidget);
 
       // Toggle a switch.
       await tester.tap(find.byType(Switch).first);
@@ -378,8 +467,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
-        // Starts in NPR - Dashboard's today total is the mock Saturday
-        // figure (Rs. 1,240) before any currency change.
+        // Starts in NPR - Dashboard's today total is the two seeded
+        // today-dated fixtures (Rs. 850 + Rs. 390 = Rs. 1,240) before any
+        // currency change.
         expect(find.text('Rs. 1,240'), findsOneWidget);
 
         final navBar = find.byKey(const Key('mainBottomNavBar'));

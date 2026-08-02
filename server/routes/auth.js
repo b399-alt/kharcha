@@ -5,6 +5,11 @@ const User = require('../models/User');
 
 const router = express.Router();
 
+// Deliberately simple RFC-5322-ish check (something@something.tld) rather
+// than a full spec-compliant regex - good enough to reject typos/garbage
+// without rejecting real addresses.
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function signToken(user) {
   return jwt.sign(
     { sub: user._id.toString() },
@@ -18,12 +23,13 @@ function userPayload(user) {
     id: user._id.toString(),
     name: user.name,
     email: user.email,
+    monthlyBudget: user.monthlyBudget,
     createdAt: user.createdAt.toISOString(),
   };
 }
 
 router.post('/signup', async (req, res) => {
-  const { name, email, password } = req.body ?? {};
+  const { name, email, password, monthlyBudget } = req.body ?? {};
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'name, email, and password are required.' });
   }
@@ -32,13 +38,27 @@ router.post('/signup', async (req, res) => {
   }
 
   const normalizedEmail = String(email).toLowerCase().trim();
+  if (!EMAIL_PATTERN.test(normalizedEmail)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+
+  const budget = Number(monthlyBudget);
+  if (monthlyBudget !== undefined && (!Number.isFinite(budget) || budget < 0)) {
+    return res.status(400).json({ error: 'Monthly budget must be a positive number.' });
+  }
+
   const existing = await User.findOne({ email: normalizedEmail });
   if (existing) {
     return res.status(409).json({ error: 'An account with this email already exists.' });
   }
 
   const passwordHash = await bcrypt.hash(password, 10);
-  const user = await User.create({ name: name.trim(), email: normalizedEmail, passwordHash });
+  const user = await User.create({
+    name: name.trim(),
+    email: normalizedEmail,
+    passwordHash,
+    monthlyBudget: Number.isFinite(budget) && budget > 0 ? budget : 0,
+  });
 
   return res.status(201).json({ token: signToken(user), user: userPayload(user) });
 });
@@ -63,7 +83,7 @@ router.post('/login', async (req, res) => {
   return res.json({ token: signToken(user), user: userPayload(user) });
 });
 
-router.get('/me', async (req, res) => {
+async function requireAuth(req, res, next) {
   const authHeader = req.headers.authorization ?? '';
   const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
   if (!token) return res.status(401).json({ error: 'Missing token.' });
@@ -72,10 +92,27 @@ router.get('/me', async (req, res) => {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const user = await User.findById(decoded.sub);
     if (!user) return res.status(401).json({ error: 'User no longer exists.' });
-    return res.json({ user: userPayload(user) });
+    req.user = user;
+    return next();
   } catch {
     return res.status(401).json({ error: 'Invalid or expired token.' });
   }
+}
+
+router.get('/me', requireAuth, async (req, res) => {
+  return res.json({ user: userPayload(req.user) });
+});
+
+router.put('/budget', requireAuth, async (req, res) => {
+  const budget = Number(req.body?.monthlyBudget);
+  if (!Number.isFinite(budget) || budget < 0) {
+    return res.status(400).json({ error: 'Monthly budget must be a positive number.' });
+  }
+
+  req.user.monthlyBudget = budget;
+  await req.user.save();
+
+  return res.json({ user: userPayload(req.user) });
 });
 
 module.exports = router;

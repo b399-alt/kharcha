@@ -8,6 +8,7 @@ import '../../../../core/storage/hive_setup.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/transaction_stats.dart';
 
 Future<void> showInsightsScreen(BuildContext context) {
   return Navigator.of(context).push(
@@ -27,7 +28,11 @@ class InsightsScreen extends StatelessWidget {
           valueListenable:
               Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
           builder: (context, box, _) {
-            final combined = [...box.values, ...mockTransactions];
+            final combined = box.values.toList();
+
+            if (combined.isEmpty) {
+              return _buildEmptyState(context);
+            }
 
             return ListView(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
@@ -45,20 +50,53 @@ class InsightsScreen extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 8),
-                _buildWeekComparison(),
+                _buildWeekComparison(combined),
                 const SizedBox(height: 24),
                 _buildTopLocations(combined),
                 const SizedBox(height: 24),
-                _buildCategoryDonut(),
+                _buildCategoryDonut(combined),
                 const SizedBox(height: 24),
                 _buildBiggestSpend(combined),
                 const SizedBox(height: 24),
-                _buildWeeklyDigest(),
+                _buildWeeklyDigest(combined),
               ],
             );
           },
         ),
       ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    return Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => Navigator.of(context).pop(),
+              icon: const Icon(
+                FeatherIcons.arrowLeft,
+                color: KharchaColors.textPrimary,
+              ),
+            ),
+            const Text('Insights', style: KharchaTypography.title),
+          ],
+        ),
+        const Expanded(
+          child: Center(
+            child: Padding(
+              padding: EdgeInsets.symmetric(horizontal: 32),
+              child: Text(
+                "Insights will show up here once you've logged a few "
+                'expenses - week-over-week comparisons, top locations, and '
+                'category breakdowns.',
+                textAlign: TextAlign.center,
+                style: KharchaTypography.caption,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -81,15 +119,21 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildWeekComparison() {
-    final thisWeekTotal = mockWeeklyData.fold<double>(0, (s, p) => s + p.amount);
-    final lastWeekTotal = mockLastWeekData.fold<double>(0, (s, p) => s + p.amount);
+  Widget _buildWeekComparison(List<Transaction> combined) {
+    final thisWeek = weeklyPoints(combined);
+    final lastWeek = weeklyPoints(combined, weeksAgo: 1);
+    final thisWeekTotal = thisWeek.fold<double>(0, (s, p) => s + p.amount);
+    final lastWeekTotal = lastWeek.fold<double>(0, (s, p) => s + p.amount);
     final delta = lastWeekTotal == 0
         ? 0.0
         : (thisWeekTotal - lastWeekTotal) / lastWeekTotal * 100;
-    final maxAmount = [...mockWeeklyData, ...mockLastWeekData]
+    final rawMaxAmount = [...thisWeek, ...lastWeek]
         .map((p) => p.amount)
         .fold<double>(0, max);
+    // Both weeks can legitimately be all-zero (e.g. the account's only
+    // transactions are older than 2 weeks) - guard against dividing by
+    // zero below, which would produce NaN bar heights.
+    final maxAmount = rawMaxAmount == 0 ? 1.0 : rawMaxAmount;
 
     return _sectionCard(
       title: 'This week vs last week',
@@ -118,9 +162,9 @@ class InsightsScreen extends StatelessWidget {
             height: 100,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.end,
-              children: List.generate(mockWeeklyData.length, (i) {
-                final thisWeek = mockWeeklyData[i];
-                final lastWeek = mockLastWeekData[i];
+              children: List.generate(thisWeek.length, (i) {
+                final thisDay = thisWeek[i];
+                final lastDay = lastWeek[i];
                 return Expanded(
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -133,7 +177,7 @@ class InsightsScreen extends StatelessWidget {
                           children: [
                             Container(
                               width: 6,
-                              height: 70 * (lastWeek.amount / maxAmount),
+                              height: 70 * (lastDay.amount / maxAmount),
                               decoration: BoxDecoration(
                                 color: KharchaColors.border,
                                 borderRadius: BorderRadius.circular(3),
@@ -142,7 +186,7 @@ class InsightsScreen extends StatelessWidget {
                             const SizedBox(width: 3),
                             Container(
                               width: 6,
-                              height: 70 * (thisWeek.amount / maxAmount),
+                              height: 70 * (thisDay.amount / maxAmount),
                               decoration: BoxDecoration(
                                 color: KharchaColors.primary,
                                 borderRadius: BorderRadius.circular(3),
@@ -151,7 +195,7 @@ class InsightsScreen extends StatelessWidget {
                           ],
                         ),
                         const SizedBox(height: 6),
-                        Text(thisWeek.label, style: KharchaTypography.tagLabel),
+                        Text(thisDay.label, style: KharchaTypography.tagLabel),
                       ],
                     ),
                   ),
@@ -215,8 +259,9 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildCategoryDonut() {
-    final total = mockCategoryTotals.values.fold<double>(0, (s, v) => s + v);
+  Widget _buildCategoryDonut(List<Transaction> combined) {
+    final totals = categoryTotals(combined);
+    final total = totals.values.fold<double>(0, (s, v) => s + v);
 
     return _sectionCard(
       title: 'Spending by category',
@@ -226,7 +271,7 @@ class InsightsScreen extends StatelessWidget {
             width: 100,
             height: 100,
             child: CustomPaint(
-              painter: _DonutPainter(mockCategoryTotals),
+              painter: _DonutPainter(totals),
               child: Center(
                 child: Text(formatRs(total), style: KharchaTypography.body.copyWith(
                   fontWeight: FontWeight.w700,
@@ -238,7 +283,7 @@ class InsightsScreen extends StatelessWidget {
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
-              children: mockCategoryTotals.entries.map((entry) {
+              children: totals.entries.map((entry) {
                 final category = kCategories.firstWhere(
                   (c) => c.key == entry.key,
                   orElse: () => kCategories.last,
@@ -298,10 +343,11 @@ class InsightsScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildWeeklyDigest() {
-    final total = mockWeeklyData.fold<double>(0, (s, p) => s + p.amount);
-    final avg = total / mockWeeklyData.length;
-    final busiest = mockWeeklyData.reduce((a, b) => a.amount > b.amount ? a : b);
+  Widget _buildWeeklyDigest(List<Transaction> combined) {
+    final week = weeklyPoints(combined);
+    final total = week.fold<double>(0, (s, p) => s + p.amount);
+    final avg = total / week.length;
+    final busiest = week.reduce((a, b) => a.amount > b.amount ? a : b);
 
     return _sectionCard(
       title: 'Weekly digest',

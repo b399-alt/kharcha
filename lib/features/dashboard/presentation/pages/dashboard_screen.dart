@@ -4,6 +4,7 @@ import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/services/auth_service.dart';
 import '../../../../core/storage/hive_setup.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
@@ -11,6 +12,7 @@ import '../../../../shared/data/transaction_repository.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/transaction_stats.dart';
 import '../../../../shared/widgets/balance_card.dart';
 import '../../../../shared/widgets/budget_alert_banner.dart';
 import '../../../../shared/widgets/budget_progress_bar.dart';
@@ -55,8 +57,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return '${weekdays[now.weekday - 1]}, ${now.day} ${months[now.month - 1]}';
   }
 
-  final List<Transaction> _mockRecent = List.of(mockTransactions);
-
   List<Transaction> _filteredTransactions(List<Transaction> source) {
     switch (_selectedView) {
       case 'Personal':
@@ -66,151 +66,153 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .where((t) => t.expenseType == 'work' || t.expenseType == 'official')
             .toList();
       case 'Family':
-        return const [];
+        // No 'family' expenseType exists anywhere in the app yet (only
+        // personal/work/official/business) - this stays empty until a
+        // shared/household feature adds one.
+        return source.where((t) => t.expenseType == 'family').toList();
       default:
         return source;
     }
   }
 
-  Future<void> _editTransaction(Transaction t, bool isPersisted) async {
-    if (!isPersisted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("Demo entries can't be edited.")),
-      );
-      return;
-    }
+  Future<void> _editTransaction(Transaction t) async {
     final updated = await showAddManualExpenseScreen(context, existing: t);
     if (updated != null) await _repository.add(updated);
   }
 
-  void _deleteTransaction(Transaction t, bool isPersisted) {
-    if (isPersisted) {
-      _repository.delete(t.id);
-    } else {
-      setState(() => _mockRecent.remove(t));
-    }
-  }
+  void _deleteTransaction(Transaction t) => _repository.delete(t.id);
 
   @override
   Widget build(BuildContext context) {
-    final todayEntry = mockWeeklyData.firstWhere((p) => p.isToday);
-    final yesterdayIndex = mockWeeklyData.indexOf(todayEntry) - 1;
-    final yesterdayAmount = yesterdayIndex >= 0
-        ? mockWeeklyData[yesterdayIndex].amount
-        : null;
-    final percentUsed = MockBudget.percentUsed;
-    final showEndOfDay = DateTime.now().hour >= 18;
-
     return Scaffold(
       backgroundColor: KharchaColors.background,
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
-          children: [
-            _buildGreetingRow(),
-            const SizedBox(height: 20),
-            _buildViewToggle(),
-            const SizedBox(height: 16),
-            BalanceCard(
-              todayAmount: todayEntry.amount,
-              transactionCount: mockTransactions.length,
-              topPlace: 'Civil Mall',
-              yesterdayAmount: yesterdayAmount,
-            ),
-            const SizedBox(height: 16),
-            _buildBudgetSection(percentUsed),
-            const SizedBox(height: 16),
-            const WeeklyRingChart(
-              spent: MockBudget.weeklyAllowanceSpent,
-              allowance: MockBudget.weeklyAllowance,
-            ),
-            const SizedBox(height: 20),
-            const Text('Categories', style: KharchaTypography.title),
-            const SizedBox(height: 12),
-            _buildCategoryPills(),
-            const SizedBox(height: 20),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        child: ValueListenableBuilder<Box<Transaction>>(
+          valueListenable:
+              Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
+          builder: (context, box, _) {
+            final all = box.values.toList();
+            final now = DateTime.now();
+
+            final todayTx = transactionsOn(all, now);
+            final todayAmount = sumAmounts(todayTx);
+            final yesterdayAmount =
+                sumAmounts(transactionsOn(all, now.subtract(const Duration(days: 1))));
+
+            final monthlyBudget = AuthController.instance.currentUser?.monthlyBudget ?? 0;
+            final monthSpent = sumAmounts(transactionsInMonth(all, now));
+            final percentUsed = monthlyBudget == 0 ? 0.0 : monthSpent / monthlyBudget * 100;
+
+            final week = weeklyPoints(all);
+            final weekSpent = week.fold(0.0, (sum, p) => sum + p.amount);
+            final weeklyAllowance = monthlyBudget / 4.345;
+
+            final showEndOfDay = now.hour >= 18;
+
+            return ListView(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
               children: [
-                const Text('Recent transactions', style: KharchaTypography.title),
-                InkWell(
-                  onTap: widget.onSeeAllTransactions,
-                  child: Text('See all', style: KharchaTypography.caption.copyWith(
-                    color: KharchaColors.primary,
-                  )),
+                _buildGreetingRow(),
+                const SizedBox(height: 20),
+                _buildViewToggle(),
+                const SizedBox(height: 16),
+                BalanceCard(
+                  todayAmount: todayAmount,
+                  transactionCount: todayTx.length,
+                  topPlace: topPlace(todayTx),
+                  yesterdayAmount: yesterdayAmount,
                 ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            ValueListenableBuilder<Box<Transaction>>(
-              valueListenable:
-                  Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-              builder: (context, box, _) {
-                final combined = [...box.values, ..._mockRecent];
-                final recent = _filteredTransactions(combined).take(3).toList();
-
-                if (recent.isEmpty) {
-                  return const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 16),
-                    child: Text(
-                      "Family expenses aren't tagged yet.",
-                      style: KharchaTypography.caption,
+                const SizedBox(height: 16),
+                _buildBudgetSection(monthSpent, monthlyBudget, percentUsed),
+                const SizedBox(height: 16),
+                WeeklyRingChart(spent: weekSpent, allowance: weeklyAllowance),
+                const SizedBox(height: 20),
+                const Text('Categories', style: KharchaTypography.title),
+                const SizedBox(height: 12),
+                _buildCategoryPills(transactionsInMonth(all, now)),
+                const SizedBox(height: 20),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text('Recent transactions', style: KharchaTypography.title),
+                    InkWell(
+                      onTap: widget.onSeeAllTransactions,
+                      child: Text('See all', style: KharchaTypography.caption.copyWith(
+                        color: KharchaColors.primary,
+                      )),
                     ),
-                  );
-                }
-
-                return Column(
-                  children: recent.map((t) {
-                    final isPersisted = box.containsKey(t.id);
-                    return Slidable(
-                      key: ValueKey(t.id),
-                      endActionPane: ActionPane(
-                        motion: const ScrollMotion(),
-                        extentRatio: 0.4,
-                        children: [
-                          SlidableAction(
-                            onPressed: (_) => _editTransaction(t, isPersisted),
-                            backgroundColor: KharchaColors.primary,
-                            foregroundColor: Colors.white,
-                            icon: FeatherIcons.edit2,
-                            label: 'Edit',
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          const SizedBox(width: 6),
-                          SlidableAction(
-                            onPressed: (_) => _deleteTransaction(t, isPersisted),
-                            backgroundColor: KharchaColors.danger,
-                            foregroundColor: Colors.white,
-                            icon: FeatherIcons.trash2,
-                            label: 'Delete',
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                        ],
-                      ),
-                      child: TransactionRow(transaction: t),
-                    );
-                  }).toList(),
-                );
-              },
-            ),
-            const SizedBox(height: 20),
-            const Text('This week', style: KharchaTypography.title),
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: KharchaColors.surface,
-                borderRadius: BorderRadius.circular(16),
-              ),
-              child: const WeeklyBarChart(points: mockWeeklyData),
-            ),
-            if (showEndOfDay) ...[
-              const SizedBox(height: 20),
-              _buildEndOfDayCard(todayEntry.amount),
-            ],
-          ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+                _buildRecentTransactions(all),
+                const SizedBox(height: 20),
+                const Text('This week', style: KharchaTypography.title),
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: KharchaColors.surface,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: WeeklyBarChart(points: week),
+                ),
+                if (showEndOfDay) ...[
+                  const SizedBox(height: 20),
+                  _buildEndOfDayCard(todayAmount, todayTx.length),
+                ],
+              ],
+            );
+          },
         ),
       ),
+    );
+  }
+
+  Widget _buildRecentTransactions(List<Transaction> all) {
+    final sorted = List<Transaction>.of(all)..sort((a, b) => b.date.compareTo(a.date));
+    final recent = _filteredTransactions(sorted).take(3).toList();
+
+    if (recent.isEmpty) {
+      final message = _selectedView == 'Family'
+          ? "Family expenses aren't tagged yet."
+          : 'No expenses yet. They\'ll show up here once Kharcha detects '
+              'your first visit, or add one manually from History.';
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Text(message, style: KharchaTypography.caption),
+      );
+    }
+
+    return Column(
+      children: recent.map((t) {
+        return Slidable(
+          key: ValueKey(t.id),
+          endActionPane: ActionPane(
+            motion: const ScrollMotion(),
+            extentRatio: 0.4,
+            children: [
+              SlidableAction(
+                onPressed: (_) => _editTransaction(t),
+                backgroundColor: KharchaColors.primary,
+                foregroundColor: Colors.white,
+                icon: FeatherIcons.edit2,
+                label: 'Edit',
+                borderRadius: BorderRadius.circular(12),
+              ),
+              const SizedBox(width: 6),
+              SlidableAction(
+                onPressed: (_) => _deleteTransaction(t),
+                backgroundColor: KharchaColors.danger,
+                foregroundColor: Colors.white,
+                icon: FeatherIcons.trash2,
+                label: 'Delete',
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ],
+          ),
+          child: TransactionRow(transaction: t),
+        );
+      }).toList(),
     );
   }
 
@@ -315,7 +317,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildBudgetSection(double percentUsed) {
+  Widget _buildBudgetSection(double spent, double budget, double percentUsed) {
+    if (budget == 0) {
+      return Container(
+        padding: const EdgeInsets.all(16),
+        decoration: BoxDecoration(
+          color: KharchaColors.surface,
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: const Row(
+          children: [
+            Icon(FeatherIcons.target, size: 18, color: KharchaColors.primary),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                "You haven't set a monthly budget yet. Add one in Profile to "
+                'track how much you have left.',
+                style: KharchaTypography.caption,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -325,7 +350,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const BudgetProgressBar(spent: MockBudget.spent, total: MockBudget.monthly),
+          BudgetProgressBar(spent: spent, total: budget),
           if (percentUsed >= 80) ...[
             const SizedBox(height: 12),
             BudgetAlertBanner(
@@ -342,7 +367,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildCategoryPills() {
+  Widget _buildCategoryPills(List<Transaction> monthTx) {
+    final totals = categoryTotals(monthTx);
     return SizedBox(
       height: 40,
       child: ListView.separated(
@@ -354,14 +380,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
           return CategoryPill(
             icon: category.icon,
             label: category.label,
-            amount: mockCategoryTotals[category.key] ?? 0,
+            amount: totals[category.key] ?? 0,
           );
         },
       ),
     );
   }
 
-  Widget _buildEndOfDayCard(double todayAmount) {
+  Widget _buildEndOfDayCard(double todayAmount, int todayCount) {
     return Container(
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
@@ -382,7 +408,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 )),
                 const SizedBox(height: 4),
                 Text(
-                  'You spent ${formatRs(todayAmount)} across ${mockTransactions.length} places today.',
+                  todayCount == 0
+                      ? "Nothing logged today yet."
+                      : 'You spent ${formatRs(todayAmount)} across $todayCount '
+                          '${todayCount == 1 ? 'place' : 'places'} today.',
                   style: KharchaTypography.caption,
                 ),
               ],

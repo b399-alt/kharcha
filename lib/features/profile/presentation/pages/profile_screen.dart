@@ -7,11 +7,12 @@ import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/currency_service.dart';
 import '../../../../core/storage/hive_setup.dart';
 import '../../../../shared/utils/date_format.dart';
+import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/transaction_stats.dart';
 import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
-import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
@@ -199,10 +200,16 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ]),
             _buildSection('BUDGET', [
-              _navRow(
+              _valueRow(
                 FeatherIcons.dollarSign,
-                'Set monthly budget',
-                () => showBudgetSetupScreen(context),
+                'Monthly budget',
+                (AuthController.instance.currentUser?.monthlyBudget ?? 0) == 0
+                    ? 'Not set'
+                    : formatRs(AuthController.instance.currentUser!.monthlyBudget),
+                () async {
+                  final changed = await showBudgetSetupScreen(context);
+                  if (changed && mounted) setState(() {});
+                },
               ),
               _valueRow(
                 FeatherIcons.alertTriangle,
@@ -375,71 +382,82 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildStreakSection() {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: KharchaColors.surface,
-        borderRadius: BorderRadius.circular(16),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Row(
+    return ValueListenableBuilder<Box<Transaction>>(
+      valueListenable: Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
+      builder: (context, box, _) {
+        final all = box.values.toList();
+        final streak = currentStreak(all);
+        final longest = longestStreak(all);
+        final budget = AuthController.instance.currentUser?.monthlyBudget ?? 0;
+        final badges = computeBadges(all, monthlyBudget: budget);
+
+        return Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: KharchaColors.surface,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                '🔥 ${MockStreak.currentStreak}-day streak',
-                style: KharchaTypography.title,
+              Row(
+                children: [
+                  Text(
+                    '🔥 $streak-day streak',
+                    style: KharchaTypography.title,
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    'Best: $longest days',
+                    style: KharchaTypography.caption,
+                  ),
+                ],
               ),
-              SizedBox(width: 8),
-              Text(
-                'Best: ${MockStreak.longestStreak} days',
-                style: KharchaTypography.caption,
+              const SizedBox(height: 16),
+              SizedBox(
+                height: 72,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  itemCount: badges.length,
+                  separatorBuilder: (_, __) => const SizedBox(width: 12),
+                  itemBuilder: (context, index) {
+                    final badge = badges[index];
+                    final color = badge.earned
+                        ? KharchaColors.primary
+                        : KharchaColors.textMuted;
+                    return Column(
+                      children: [
+                        Container(
+                          width: 48,
+                          height: 48,
+                          decoration: BoxDecoration(
+                            color: badge.earned
+                                ? KharchaColors.primary.withValues(alpha: 0.15)
+                                : KharchaColors.background,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Icon(badge.icon, size: 20, color: color),
+                        ),
+                        const SizedBox(height: 6),
+                        SizedBox(
+                          width: 64,
+                          child: Text(
+                            badge.label,
+                            textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: KharchaTypography.tagLabel.copyWith(color: color),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          SizedBox(
-            height: 72,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: mockBadges.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 12),
-              itemBuilder: (context, index) {
-                final badge = mockBadges[index];
-                final color = badge.earned
-                    ? KharchaColors.primary
-                    : KharchaColors.textMuted;
-                return Column(
-                  children: [
-                    Container(
-                      width: 48,
-                      height: 48,
-                      decoration: BoxDecoration(
-                        color: badge.earned
-                            ? KharchaColors.primary.withValues(alpha: 0.15)
-                            : KharchaColors.background,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Icon(badge.icon, size: 20, color: color),
-                    ),
-                    const SizedBox(height: 6),
-                    SizedBox(
-                      width: 64,
-                      child: Text(
-                        badge.label,
-                        textAlign: TextAlign.center,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: KharchaTypography.tagLabel.copyWith(color: color),
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
