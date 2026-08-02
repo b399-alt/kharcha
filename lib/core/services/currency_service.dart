@@ -26,8 +26,8 @@ const kCurrencies = {
 };
 
 // Rough bounding box around Nepal, used only to guess "am I abroad?" for
-// auto-detect - not precise reverse geocoding (no Galli Maps token wired
-// up yet for that).
+// auto-detect - not precise reverse geocoding (see OsmGeocodingService for
+// that).
 bool _isWithinNepal(double lat, double lng) {
   return lat >= 26.3 && lat <= 30.5 && lng >= 80.0 && lng <= 88.3;
 }

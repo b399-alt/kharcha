@@ -26,7 +26,7 @@ The user's only required input: the AMOUNT spent. This is the core UX innovation
 
 Existing expense trackers (Mint, Spendee, Money Manager, Wallet by BudgetBakers) use a MANUAL, user-initiated model: open the app, select place/category/time, enter amount, submit. This multi-step process causes abandonment.
 
-Additional Nepal-specific problem: Google Maps cannot accurately map Kathmandu's *galli* (alley) networks, small pasals, and dense urban areas (Ason, Indra Chowk, Thamel) — making location detection unreliable there. Kharcha is designed around **Galli Maps** (a Nepal-native mapping service) for this reason, though as noted below, this integration is not live yet for lack of an API token.
+Additional Nepal-specific problem: Google Maps cannot accurately map Kathmandu's *galli* (alley) networks, small pasals, and dense urban areas (Ason, Indra Chowk, Thamel) — making location detection unreliable there. Kharcha initially targeted **Galli Maps** (a Nepal-native mapping service) for this reason, but ended up fully built on **OpenStreetMap** instead (both the live map and reverse geocoding) — OSM's Nominatim reverse geocoding turned out to reliably return actual tagged business/POI names (not just neighbourhood-level names) for Kathmandu, and its map tiles/`flutter_map` package had no dependency conflicts with the rest of the app.
 
 ## UX RESEARCH FOUNDATION
 
@@ -78,8 +78,8 @@ Be precise here; several things differ from a typical first-draft spec:
 - **Location:** `geolocator` for one-shot position reads and permission requests.
 - **Geofencing:** `geofence_service` (⚠️ this package is marked **discontinued** on pub.dev in favor of `geofencing_api`, but still installs and works). Internally it does its own permission checks via `fl_location`/`flutter_activity_recognition` — a second, separate location-permission path that coexists harmlessly alongside `geolocator`.
 - **Notifications:** `flutter_local_notifications` (v22+ API is fully named-parameters: `initialize(settings: ...)`, `show(id: ..., title: ..., ...)`). Real scheduled notifications (weekly Sunday digest, 8 PM daily summary) use its `zonedSchedule` with the `timezone` package, hardcoded to `Asia/Kathmandu` (no device-timezone-detection package wired up).
-- **Reverse geocoding:** ✅ real and live, via a plain REST call (`http` package) to `GET https://route-init.gallimap.com/api/v1/reverse/generalReverse?accessToken=...&lat=...&lng=...` → `{success, message, data: {generalName, roadName, place, municipality, ward, district, province}}`. Implemented in `GalliGeocodingService`; the access token lives in a gitignored `galli_config.dart` (with a checked-in `galli_config.example.dart` template). Returns `null` on any failure so the geofence-exit flow always has a safe raw-coordinate fallback.
-- **Live map widget:** intentionally **not** installed. The official package is **`galli_vector_plugin`** (single package covering the `GalliMap` widget, `GalliMethods`, and a map controller), but every published version pins `geolocator ^9.0.2`, which hard-conflicts with this app's `geolocator ^14.0.3` — already load-bearing throughout the working, verified permission/geofence flow. Downgrading to accommodate it was judged too risky/invasive and deliberately skipped. The Map tab therefore stays an illustrative custom `Stack`/`Positioned` heatmap rather than a real interactive map.
+- **Reverse geocoding:** ✅ real and live, via OpenStreetMap's **Nominatim** API (`GET https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=...&lon=...&zoom=18&addressdetails=1&accept-language=en`, with a required identifying `User-Agent` header per Nominatim's usage policy). Implemented in `OsmGeocodingService`. Nominatim returns the actual tagged point-of-interest name (a cafe, shop, market, etc.) via the response's `name` field when one exists at that coordinate — not just the neighbourhood — which is what lets a geofence exit resolve to e.g. "Himalayan Java" instead of just "Thamel". Falls back to the road name, then a raw-coordinate label, on any failure. (Galli Maps was evaluated and used earlier in development but was fully replaced by OpenStreetMap/Nominatim for both mapping and geocoding.)
+- **Live map widget:** ✅ real and live — `flutter_map` + `latlong2`, rendering real OpenStreetMap tiles with markers/heat-circles plotted at actual GPS-stamped transaction coordinates (grouped by place, tap a marker for a visit-count/total-spent summary). Chosen specifically because Galli's official Flutter package (`galli_vector_plugin`) pins `geolocator ^9.0.2`, which hard-conflicts with this app's `geolocator ^14.0.3` — already load-bearing throughout the working, verified permission/geofence flow — whereas `flutter_map` has no such conflict.
 - **PDF export:** `pdf` + `printing` packages — real PDF generation and OS share/print sheets, not a mock.
 - **Icons:** `flutter_feather_icons` (Feather icon set, as specified in the design system).
 - **Other:** `flutter_slidable` (swipe actions), `hive_flutter`.
@@ -98,7 +98,7 @@ plus a `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")` entry
 ## THE CORE FLOW — ACTUAL CURRENT BEHAVIOR
 
 1. On granting location + notification permission (Permission screen), the app starts `geofence_service` and creates **one demo geofence** (100m radius) centered on the user's current position — there's no real "detect nearby commercial locations" logic yet (that would need a Places-style API).
-2. On EXIT from that geofence, the app captures the exit coordinates and calls Galli Maps' reverse-geocoding REST API for a real place name/area. If that call fails (offline, timeout, no data for those coordinates), it falls back to a stub description: *"Location near {lat}, {lng}"* / *"Reverse geocoding unavailable right now"* — this fallback is the only placeholder left in an otherwise-real pipeline.
+2. On EXIT from that geofence, the app captures the exit coordinates and calls OpenStreetMap's Nominatim reverse-geocoding API for a real place name/area, preferring the actual tagged business/POI name when one exists at that coordinate. If that call fails (offline, timeout, no data for those coordinates), it falls back to a stub description: *"Location near {lat}, {lng}"* / *"Reverse geocoding unavailable right now"* — this fallback is the only placeholder left in an otherwise-real pipeline.
 3. A real local notification fires: **"How much did you spend here? You just left a place Kharcha was watching. Tap to log it."**
 4. Tapping the notification deep-links (via a top-level `GlobalKey<NavigatorState>`, since this can happen from outside the widget tree) into the Spend Prompt bottom sheet, pre-filled with the stub place info, exit time, and visit duration.
 5. User types ONLY the amount, optionally sets type (Personal/Work/Official/Business — Business reveals a client-tag field), payment method (Cash/Digital), and can tap "Splitting with friends?" to compute their own share via a dedicated Split Expense screen before returning to save.
@@ -147,7 +147,7 @@ This app was also verified live on a real Android emulator: both the location an
 
 Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `MainApp` (4-tab bottom nav: Home, Map, History, Profile) with modals for Spend Prompt, Split Expense, Add/Edit Manual Expense, Insights, Export, Budget Setup.
 
-1. **Splash** — "Kharcha" pulse animation, tagline, "Powered by Galli Maps" attribution, auto-navigates after 2.5s. ✅ Built as specified.
+1. **Splash** — "Kharcha" pulse animation, tagline, "Powered by OpenStreetMap" attribution, auto-navigates after 2.5s. ✅ Built as specified.
 
 2. **Onboarding** (3 slides) — map-pin/"Leave a shop, get a nudge"; bell/"One number, that's it"; bar-chart/"See where money goes". Progress dots, Skip, Next/Get Started. ✅ Built as specified.
 
@@ -157,7 +157,7 @@ Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `M
 
 5. **Spend Prompt Bottom Sheet** (the core screen) — place/area/time/duration/category header, large amount display driven by a **custom dark numeric keypad** (not the system keyboard), Personal/Work/Official/Business type toggle (Business reveals a client-tag field, Work shows a reimbursement note), "Splitting with friends?" link, Cash/Digital toggle, offline banner, Save/"I didn't spend here". ✅ Fully built and real (see Core Flow above).
 
-6. **Map/Heatmap tab** — intended: a live `GalliMap` with a heatmap/marker overlay. **Actual:** a `galli_vector_plugin`/geolocator version conflict (see Tech Stack) means this stays a custom illustrative `Stack` of positioned radial-gradient blobs (heatmap mode) or amount bubbles (marker mode) over 5 fixed demo locations, with a Heatmap/Markers toggle. Below it, "Today's Route" — a real, reactive, Today/This Week/This Month-filterable list of visited places (real + mock), with one hardcoded "unspent, grayed-out" stop for illustration.
+6. **Map/Heatmap tab** — ✅ real and live: a `flutter_map` OpenStreetMap view with markers and heat-circles plotted at actual GPS-stamped transaction coordinates (grouped by place; tap a marker for a visit-count/total-spent summary; circle size/color scaled by relative spend). Below it, "Today's Route" — a real, reactive, Today/This Week/This Month-filterable list of visited places from Hive.
 
 7. **History tab** — date filter (All/Today/This Week/This Month/**Custom Range**) + type filter (All/Personal/Work/Official/Business), transactions grouped by date with per-group totals, swipe Edit (blue)/Delete (red), tap for a full-metadata detail modal (including a GPS-stamp row when the transaction has real coordinates), inbox empty state. A floating "+" button opens the manual add-expense form. ✅ Fully built; Custom Range uses Flutter's real `showDateRangePicker`, not a stub.
 
@@ -176,7 +176,7 @@ Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `M
     - **Currency:** ✅ **fully real** (see below) — primary currency display, a real auto-detect-abroad toggle, and a real manual-override cycle.
     - **Reports:** navigates to Export.
     - **Privacy:** a data-info dialog, and a real "Delete all data" destructive action (confirm dialog → actually clears the Hive box).
-    - **About:** version, Galli Maps attribution, "Rate app" (stub — no app store listing exists).
+    - **About:** version, OpenStreetMap attribution, "Rate app" (stub — no app store listing exists).
 
 ### Currency conversion (added as a standalone feature pass)
 A `CurrencyController` (`ChangeNotifier` singleton) holds the selected **display** currency (NPR/USD/EUR/GBP/INR) with fixed, offline exchange rates (no live rate API — the app must work offline, and this avoids yet another API-key dependency). Expenses are always **entered and stored in NPR**; only the display formatting converts. The shared `formatRs()` utility reads this controller directly, so every amount shown anywhere in the app respects the current currency automatically, without threading state through each screen — achieved by wrapping the 4-tab navigation root in a `ListenableBuilder` that rebuilds the whole tree on currency change. **Important implementation detail:** the three non-Dashboard tab widgets must NOT be constructed as `const` in that list, or Flutter's `const`-canonicalization will make it skip rebuilding them entirely, silently breaking the reactivity for those tabs. Auto-detect-abroad does a one-shot GPS check against a rough Nepal bounding box and switches to USD if outside it.
@@ -218,11 +218,11 @@ Framing is always **assistance**, never **surveillance** — the subject is what
 - Cards: bg `#1C1F2E`, radius 16, padding 16. Primary buttons: bg `#4F6FFF`, height 52, radius 12, full width, bold white text.
 - Offline-capable by construction: all data is local (Hive); there is no cloud sync to fail.
 - `KeyboardAvoidingView`-equivalent handling on all text-input screens.
-- No TODO placeholders in UI — every screen renders fully with real or mock data; where a feature is intentionally not implemented (Galli reverse geocoding, budget↔dashboard live sync, currency-abroad-detection persistence, "Rate app"), it's a clearly-labeled, honest stub — never a silently broken control.
+- No TODO placeholders in UI — every screen renders fully with real data; where a feature is intentionally not implemented (currency-abroad-detection persistence, "Rate app"), it's a clearly-labeled, honest stub — never a silently broken control.
 
 ## KNOWN GAPS / HONEST LIMITATIONS (carry these over, don't silently "fix" them without discussion)
 
-1. **No live `GalliMap` widget** — the Map tab is still an illustrative `Stack`/`Positioned` heatmap, not a real interactive map, because `galli_vector_plugin` pins `geolocator ^9.0.2` and this app depends on `geolocator ^14.0.3` throughout its working permission/geofence flow (see Tech Stack). Reverse geocoding itself (the geofence-exit place name) is real and wired.
+1. **No live `GalliMap` widget specifically** — the live map is real (`flutter_map` + OpenStreetMap tiles, see Tech Stack), just not Galli's own map widget, since `galli_vector_plugin` pins `geolocator ^9.0.2` which conflicts with this app's `geolocator ^14.0.3`.
 2. **`geofence_service` is a discontinued package** (pub.dev points to `geofencing_api` as the replacement) but still functions correctly as of this build.
 3. Budget Setup's monetary fields don't feed back into Dashboard's live budget bar — no shared observable budget state exists yet.
 4. "Rate app" and a couple of minor Profile rows are inert stubs (no app store listing exists to link to).

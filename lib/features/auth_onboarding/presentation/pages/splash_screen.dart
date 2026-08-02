@@ -140,7 +140,7 @@ class _SplashScreenState extends State<SplashScreen>
             Padding(
               padding: const EdgeInsets.only(bottom: 32),
               child: Text(
-                'Powered by Galli Maps',
+                'Powered by OpenStreetMap',
                 style: KharchaTypography.caption.copyWith(
                   color: KharchaColors.textMuted,
                 ),

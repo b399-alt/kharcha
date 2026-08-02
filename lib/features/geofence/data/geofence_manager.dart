@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geofence_service/geofence_service.dart';
 import 'package:geolocator/geolocator.dart' as geolocator;
-import '../../../core/services/galli_geocoding_service.dart';
 import '../../../core/services/notification_service.dart';
+import '../../../core/services/osm_geocoding_service.dart';
 import '../../../shared/data/transaction_repository.dart';
 import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
@@ -11,10 +11,12 @@ import '../presentation/widgets/spend_prompt_sheet.dart';
 
 /// Wires geofence_service to a notification-driven Spend Prompt flow.
 ///
-/// Exit events are resolved to a real place name/area via Galli Maps'
-/// reverse-geocoding REST API. If that call fails (offline, timeout, no
-/// data for the coordinates), it falls back to a raw-coordinate label so
-/// the flow never breaks.
+/// Exit events are resolved to a real place name/area via OpenStreetMap's
+/// Nominatim reverse-geocoding API - it returns the actual tagged
+/// point-of-interest name (a cafe, shop, market, etc.) when one exists at
+/// that coordinate, not just the neighbourhood. If the call fails (offline,
+/// timeout, no data for the coordinates), it falls back to a raw-coordinate
+/// label so the flow never breaks.
 class GeofenceManager {
   GeofenceManager._();
 
@@ -90,7 +92,7 @@ class GeofenceManager {
     final visitLat = _demoGeofenceLat ?? location.latitude;
     final visitLng = _demoGeofenceLng ?? location.longitude;
 
-    final resolved = await GalliGeocodingService.instance.reverseGeocode(
+    final resolved = await OsmGeocodingService.instance.reverseGeocode(
       lat: visitLat,
       lng: visitLng,
     );

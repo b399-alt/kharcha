@@ -54,7 +54,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         content: Text(
           'Expenses are stored locally on this device using Hive. Nothing is '
           'sent to a server, and your location is never shared with third '
-          'parties beyond the Galli Maps lookup needed to name a place.',
+          'parties beyond the OpenStreetMap lookup needed to name a place.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -309,7 +309,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
               const _StaticRow(
                 icon: FeatherIcons.map,
                 label: 'Maps & location data',
-                value: 'Powered by Galli Maps',
+                value: 'Powered by OpenStreetMap',
               ),
               _navRow(
                 FeatherIcons.star,
