@@ -306,7 +306,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildSection('REPORTS', [
               _navRow(
                 FeatherIcons.download,
-                'Export this month',
+                'Export Your Expences',
                 () => showExportScreen(context),
               ),
               _navRow(
