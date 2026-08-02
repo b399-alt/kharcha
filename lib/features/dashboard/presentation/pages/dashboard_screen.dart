@@ -82,6 +82,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   void _deleteTransaction(Transaction t) => _repository.delete(t.id);
 
+  Future<void> _addManualExpense() async {
+    final created = await showAddManualExpenseScreen(context);
+    if (created != null) await _repository.add(created);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -165,6 +170,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
           },
         ),
       ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: _addManualExpense,
+        backgroundColor: KharchaColors.primary,
+        child: const Icon(FeatherIcons.plus, color: Colors.white),
+      ),
     );
   }
 
@@ -176,7 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       final message = _selectedView == 'Family'
           ? "Family expenses aren't tagged yet."
           : 'No expenses yet. They\'ll show up here once Kharcha detects '
-              'your first visit, or add one manually from History.';
+              'your first visit, or tap + below to add one manually.';
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 16),
         child: Text(message, style: KharchaTypography.caption),

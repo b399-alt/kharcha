@@ -6,7 +6,10 @@ const authRoutes = require('./routes/auth');
 
 const app = express();
 app.use(cors());
-app.use(express.json());
+// Default 100kb limit is too small for a base64-encoded profile photo -
+// the client compresses images before sending, so 2mb is a generous cap
+// rather than an expected size.
+app.use(express.json({ limit: '2mb' }));
 
 app.get('/', (req, res) => {
   res.json({ status: 'ok', service: 'kharcha-server' });

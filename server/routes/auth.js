@@ -24,6 +24,7 @@ function userPayload(user) {
     name: user.name,
     email: user.email,
     monthlyBudget: user.monthlyBudget,
+    photoBase64: user.photoBase64 ?? null,
     createdAt: user.createdAt.toISOString(),
   };
 }
@@ -110,6 +111,57 @@ router.put('/budget', requireAuth, async (req, res) => {
   }
 
   req.user.monthlyBudget = budget;
+  await req.user.save();
+
+  return res.json({ user: userPayload(req.user) });
+});
+
+router.put('/profile', requireAuth, async (req, res) => {
+  const name = req.body?.name;
+  if (!name || !String(name).trim()) {
+    return res.status(400).json({ error: 'Name cannot be empty.' });
+  }
+
+  req.user.name = String(name).trim();
+  await req.user.save();
+
+  return res.json({ user: userPayload(req.user) });
+});
+
+router.put('/password', requireAuth, async (req, res) => {
+  const { currentPassword, newPassword } = req.body ?? {};
+  if (!currentPassword || !newPassword) {
+    return res.status(400).json({ error: 'Current and new password are required.' });
+  }
+  if (newPassword.length < 6) {
+    return res.status(400).json({ error: 'New password must be at least 6 characters.' });
+  }
+
+  const matches = await bcrypt.compare(currentPassword, req.user.passwordHash);
+  if (!matches) {
+    return res.status(401).json({ error: 'Current password is incorrect.' });
+  }
+
+  req.user.passwordHash = await bcrypt.hash(newPassword, 10);
+  await req.user.save();
+
+  return res.json({ success: true });
+});
+
+router.put('/photo', requireAuth, async (req, res) => {
+  const photoBase64 = req.body?.photoBase64;
+  if (photoBase64 !== null && typeof photoBase64 !== 'string') {
+    return res.status(400).json({ error: 'photoBase64 must be a string or null.' });
+  }
+  // The client is expected to compress before sending (see
+  // AuthController.updatePhoto) - this is a hard backstop, not the primary
+  // size control, so a generous 1.5mb (well under express.json's 2mb
+  // request-body cap) is fine here.
+  if (photoBase64 && photoBase64.length > 1_500_000) {
+    return res.status(400).json({ error: 'Photo is too large. Try a smaller image.' });
+  }
+
+  req.user.photoBase64 = photoBase64 ?? null;
   await req.user.save();
 
   return res.json({ user: userPayload(req.user) });

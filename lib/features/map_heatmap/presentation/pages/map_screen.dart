@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_map/flutter_map.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../../core/constants/colors.dart';
@@ -60,6 +61,51 @@ class MapScreen extends StatefulWidget {
 
 class _MapScreenState extends State<MapScreen> {
   String _routeFilter = 'Today';
+  final _mapController = MapController();
+  LatLng? _liveLocation;
+  bool _locatingFailed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLiveLocation();
+  }
+
+  Future<void> _loadLiveLocation() async {
+    try {
+      final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+      if (!serviceEnabled) throw Exception('Location services disabled');
+
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception('Location permission not granted');
+      }
+
+      final position = await Geolocator.getCurrentPosition()
+          .timeout(const Duration(seconds: 10));
+      if (!mounted) return;
+
+      final point = LatLng(position.latitude, position.longitude);
+      setState(() => _liveLocation = point);
+      // Only recenter if the map is already attached - if this resolves
+      // before the first frame (unlikely given a real GPS fix takes a
+      // moment) the initialCenter in MapOptions already covers it.
+      try {
+        _mapController.move(point, 15);
+      } catch (_) {
+        // Map not attached yet - initialCenter/build below handles it.
+      }
+    } catch (_) {
+      // No live fix available (permission denied, GPS off, timeout) - the
+      // map still works, just centered on spend history / Kathmandu
+      // instead of the user's live position.
+      if (mounted) setState(() => _locatingFailed = true);
+    }
+  }
 
   List<HistoryEntry> _filterByRoute(List<HistoryEntry> entries) {
     return entries.where((entry) {
@@ -70,6 +116,12 @@ class _MapScreenState extends State<MapScreen> {
         _ => true,
       };
     }).toList();
+  }
+
+  @override
+  void dispose() {
+    _mapController.dispose();
+    super.dispose();
   }
 
   void _showSpotDetail(_LocationSpot spot) {
@@ -132,12 +184,16 @@ class _MapScreenState extends State<MapScreen> {
   }
 
   Widget _buildMapArea(List<_LocationSpot> spots) {
-    final center = spots.isEmpty
-        ? _kathmandu
-        : LatLng(
-            spots.map((s) => s.point.latitude).reduce((a, b) => a + b) / spots.length,
-            spots.map((s) => s.point.longitude).reduce((a, b) => a + b) / spots.length,
-          );
+    // Prefer the user's real live position (resolves shortly after this
+    // screen opens); fall back to the average of their spend locations,
+    // then Kathmandu if there's neither yet.
+    final center = _liveLocation ??
+        (spots.isEmpty
+            ? _kathmandu
+            : LatLng(
+                spots.map((s) => s.point.latitude).reduce((a, b) => a + b) / spots.length,
+                spots.map((s) => s.point.longitude).reduce((a, b) => a + b) / spots.length,
+              ));
     final maxTotal = spots.isEmpty
         ? 1.0
         : spots.map((s) => s.total).reduce((a, b) => a > b ? a : b);
@@ -149,9 +205,10 @@ class _MapScreenState extends State<MapScreen> {
         child: Stack(
           children: [
             FlutterMap(
+              mapController: _mapController,
               options: MapOptions(
                 initialCenter: center,
-                initialZoom: spots.isEmpty ? 12 : 14,
+                initialZoom: _liveLocation != null || spots.isNotEmpty ? 14 : 12,
               ),
               children: [
                 TileLayer(
@@ -172,22 +229,43 @@ class _MapScreenState extends State<MapScreen> {
                   }).toList(),
                 ),
                 MarkerLayer(
-                  markers: spots.map((spot) {
-                    final fraction = spot.total / maxTotal;
-                    return Marker(
-                      point: spot.point,
-                      width: 32,
-                      height: 32,
-                      child: GestureDetector(
-                        onTap: () => _showSpotDetail(spot),
-                        child: Icon(
-                          FeatherIcons.mapPin,
-                          color: _heatColor(fraction),
-                          size: 28,
+                  markers: [
+                    ...spots.map((spot) {
+                      final fraction = spot.total / maxTotal;
+                      return Marker(
+                        point: spot.point,
+                        width: 32,
+                        height: 32,
+                        child: GestureDetector(
+                          onTap: () => _showSpotDetail(spot),
+                          child: Icon(
+                            FeatherIcons.mapPin,
+                            color: _heatColor(fraction),
+                            size: 28,
+                          ),
+                        ),
+                      );
+                    }),
+                    if (_liveLocation != null)
+                      Marker(
+                        point: _liveLocation!,
+                        width: 22,
+                        height: 22,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: KharchaColors.primary,
+                            border: Border.all(color: Colors.white, width: 3),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.3),
+                                blurRadius: 4,
+                              ),
+                            ],
+                          ),
                         ),
                       ),
-                    );
-                  }).toList(),
+                  ],
                 ),
                 RichAttributionWidget(
                   attributions: [
@@ -214,6 +292,35 @@ class _MapScreenState extends State<MapScreen> {
                     'GPS-stamped expenses will show up here as pins once '
                     'Kharcha detects a real visit.',
                     style: KharchaTypography.caption,
+                  ),
+                ),
+              ),
+            if (_locatingFailed)
+              Positioned(
+                top: 12,
+                left: 12,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: KharchaColors.background.withValues(alpha: 0.85),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        FeatherIcons.mapPin,
+                        size: 12,
+                        color: KharchaColors.textMuted,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Live location unavailable',
+                        style: KharchaTypography.tagLabel.copyWith(
+                          color: KharchaColors.textMuted,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),

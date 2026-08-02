@@ -406,10 +406,9 @@ void main() {
       // bypassing Login/Signup), so Profile falls back to its "not signed
       // in" display rather than a real user's name.
       expect(find.text('Guest'), findsOneWidget);
-      // Real, computed streak: the seeded fixture data covers today and
-      // yesterday consecutively, then skips straight to 3 days ago - so
-      // the current streak is exactly 2, not a fixed mock number.
-      expect(find.text('🔥 2-day streak'), findsOneWidget);
+      // Streak display was removed (user feedback: maintaining a streak
+      // isn't the point of the app) - badges section still renders.
+      expect(find.text('Badges'), findsOneWidget);
 
       // Toggle a switch.
       await tester.tap(find.byType(Switch).first);

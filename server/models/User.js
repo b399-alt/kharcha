@@ -5,6 +5,10 @@ const userSchema = new mongoose.Schema({
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
   monthlyBudget: { type: Number, default: 0, min: 0 },
+  // A small, client-compressed image encoded as a data URI - no separate
+  // file storage/CDN set up for this app, so it just lives on the user
+  // document. Capped server-side (see PUT /photo) to keep documents small.
+  photoBase64: { type: String, default: null },
   createdAt: { type: Date, default: Date.now },
 });
 

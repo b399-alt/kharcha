@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -14,6 +16,7 @@ import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
 import '../../../../shared/models/transaction.dart';
+import 'edit_profile_screen.dart';
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
 const _alertThresholdOptions = ['70%', '80%', '90%'];
@@ -337,8 +340,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final memberSince = user != null
         ? 'Member since ${kMonthNames[user.createdAt.month - 1]} ${user.createdAt.year}'
         : 'Not signed in';
+    final photoBase64 = user?.photoBase64;
 
-    return Row(
+    final row = Row(
       children: [
         Container(
           width: 64,
@@ -348,15 +352,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shape: BoxShape.circle,
           ),
           alignment: Alignment.center,
-          child: Text(
-            _initialsFor(name),
-            style: const TextStyle(
-              fontFamily: KharchaTypography.fontFamily,
-              fontSize: 22,
-              fontWeight: FontWeight.w700,
-              color: Colors.white,
-            ),
-          ),
+          child: photoBase64 == null
+              ? Text(
+                  _initialsFor(name),
+                  style: const TextStyle(
+                    fontFamily: KharchaTypography.fontFamily,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                )
+              : ClipOval(
+                  child: Image.memory(
+                    _decodePhoto(photoBase64),
+                    width: 64,
+                    height: 64,
+                    fit: BoxFit.cover,
+                  ),
+                ),
         ),
         const SizedBox(width: 16),
         Expanded(
@@ -369,7 +382,24 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         ),
+        if (user != null)
+          const Icon(
+            FeatherIcons.chevronRight,
+            size: 18,
+            color: KharchaColors.textMuted,
+          ),
       ],
+    );
+
+    if (user == null) return row;
+
+    return InkWell(
+      onTap: () async {
+        await showEditProfileScreen(context);
+        if (mounted) setState(() {});
+      },
+      borderRadius: BorderRadius.circular(16),
+      child: row,
     );
   }
 
@@ -381,13 +411,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
     return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
   }
 
+  Uint8List _decodePhoto(String dataUri) {
+    final commaIndex = dataUri.indexOf(',');
+    final base64Part = commaIndex == -1 ? dataUri : dataUri.substring(commaIndex + 1);
+    return base64Decode(base64Part);
+  }
+
   Widget _buildStreakSection() {
     return ValueListenableBuilder<Box<Transaction>>(
       valueListenable: Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
       builder: (context, box, _) {
         final all = box.values.toList();
-        final streak = currentStreak(all);
-        final longest = longestStreak(all);
         final budget = AuthController.instance.currentUser?.monthlyBudget ?? 0;
         final badges = computeBadges(all, monthlyBudget: budget);
 
@@ -400,19 +434,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Text(
-                    '🔥 $streak-day streak',
-                    style: KharchaTypography.title,
-                  ),
-                  const SizedBox(width: 8),
-                  Text(
-                    'Best: $longest days',
-                    style: KharchaTypography.caption,
-                  ),
-                ],
-              ),
+              const Text('Badges', style: KharchaTypography.title),
               const SizedBox(height: 16),
               SizedBox(
                 height: 72,

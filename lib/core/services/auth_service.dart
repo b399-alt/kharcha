@@ -8,6 +8,7 @@ class AuthUser {
   final String name;
   final String email;
   final double monthlyBudget;
+  final String? photoBase64;
   final DateTime createdAt;
 
   const AuthUser({
@@ -15,6 +16,7 @@ class AuthUser {
     required this.name,
     required this.email,
     required this.monthlyBudget,
+    this.photoBase64,
     required this.createdAt,
   });
 
@@ -24,6 +26,7 @@ class AuthUser {
       name: json['name'] as String,
       email: json['email'] as String,
       monthlyBudget: (json['monthlyBudget'] as num?)?.toDouble() ?? 0,
+      photoBase64: json['photoBase64'] as String?,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
   }
@@ -85,18 +88,32 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// [photoBase64] is uploaded in a second call right after the account is
+  /// created (the signup endpoint itself only takes name/email/password/
+  /// budget) - if that second call fails, the account still exists and
+  /// signup does not throw, since the photo is optional and skippable.
   Future<void> signUp({
     required String name,
     required String email,
     required String password,
     double monthlyBudget = 0,
-  }) {
-    return _authRequest('/api/auth/signup', {
+    String? photoBase64,
+  }) async {
+    await _authRequest('/api/auth/signup', {
       'name': name,
       'email': email,
       'password': password,
       'monthlyBudget': monthlyBudget,
     });
+
+    if (photoBase64 != null) {
+      try {
+        await updatePhoto(photoBase64);
+      } catch (_) {
+        // Non-fatal - the account exists either way; the user can add a
+        // photo later from Edit Profile.
+      }
+    }
   }
 
   Future<void> logIn({required String email, required String password}) {
@@ -110,22 +127,87 @@ class AuthController extends ChangeNotifier {
   /// it in [currentUser] immediately. Throws [AuthException] on failure -
   /// callers (Budget Setup) should keep showing the previous value if this
   /// throws, rather than optimistically assuming it saved.
-  Future<void> updateBudget(double monthlyBudget) async {
+  Future<void> updateBudget(double monthlyBudget) {
+    return _authorizedRequest('/api/auth/budget', {'monthlyBudget': monthlyBudget});
+  }
+
+  /// Updates the signed-in user's display name.
+  Future<void> updateProfile({required String name}) {
+    return _authorizedRequest('/api/auth/profile', {'name': name});
+  }
+
+  /// Sets or clears the signed-in user's profile photo. Pass null to clear
+  /// it. The caller is responsible for compressing the image first (see
+  /// SignUpScreen/EditProfileScreen's image_picker usage) - this just
+  /// forwards whatever data URI string it's given.
+  Future<void> updatePhoto(String? photoBase64) {
+    return _authorizedRequest('/api/auth/photo', {'photoBase64': photoBase64});
+  }
+
+  /// Changes the signed-in user's password. Throws [AuthException] with a
+  /// server-provided message if [currentPassword] doesn't match.
+  Future<void> updatePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
     final token = await _storage.read(key: _tokenKey);
     if (token == null) {
-      throw const AuthException('You need to be logged in to update your budget.');
+      throw const AuthException('You need to be logged in to change your password.');
     }
 
     http.Response response;
     try {
       response = await http
           .put(
-            Uri.parse('$_baseUrl/api/auth/budget'),
+            Uri.parse('$_baseUrl/api/auth/password'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
             },
-            body: jsonEncode({'monthlyBudget': monthlyBudget}),
+            body: jsonEncode({
+              'currentPassword': currentPassword,
+              'newPassword': newPassword,
+            }),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Check your internet connection and try again.',
+      );
+    }
+
+    late final Map<String, dynamic> decoded;
+    try {
+      decoded = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw const AuthException('Unexpected response from the server.');
+    }
+
+    if (response.statusCode >= 400) {
+      throw AuthException(decoded['error'] as String? ?? 'Something went wrong.');
+    }
+    // No user object comes back from this endpoint (password isn't part of
+    // AuthUser) - nothing to update in currentUser.
+  }
+
+  /// Shared PUT-with-Bearer-token helper for the handful of "update one
+  /// field on the signed-in user, get the updated user back" endpoints.
+  Future<void> _authorizedRequest(String path, Map<String, dynamic> body) async {
+    final token = await _storage.read(key: _tokenKey);
+    if (token == null) {
+      throw const AuthException('You need to be logged in to do that.');
+    }
+
+    http.Response response;
+    try {
+      response = await http
+          .put(
+            Uri.parse('$_baseUrl$path'),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 60));
     } catch (_) {

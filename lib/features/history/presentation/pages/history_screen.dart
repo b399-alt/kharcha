@@ -95,11 +95,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (updated != null) await _repository.add(updated);
   }
 
-  Future<void> _addManualExpense() async {
-    final created = await showAddManualExpenseScreen(context);
-    if (created != null) await _repository.add(created);
-  }
-
   void _showDetail(HistoryEntry entry) {
     final t = entry.transaction;
     showModalBottomSheet(
@@ -281,11 +276,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: _addManualExpense,
-        backgroundColor: KharchaColors.primary,
-        child: const Icon(FeatherIcons.plus, color: Colors.white),
-      ),
     );
   }
 }
@@ -394,7 +384,7 @@ class _EmptyState extends StatelessWidget {
               hasAnyExpenses
                   ? 'Nothing matches this filter yet. Try a different range or type.'
                   : "They'll show up here once Kharcha detects your first "
-                      'visit - or tap + below to add one manually.',
+                      'visit - or add one manually from the Home tab.',
               style: KharchaTypography.caption,
               textAlign: TextAlign.center,
             ),

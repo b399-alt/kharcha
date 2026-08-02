@@ -7,6 +7,7 @@ class AuthTextField extends StatelessWidget {
   final TextEditingController controller;
   final TextInputType? keyboardType;
   final bool obscureText;
+  final String? Function(String?)? validator;
 
   const AuthTextField({
     super.key,
@@ -14,6 +15,7 @@ class AuthTextField extends StatelessWidget {
     required this.controller,
     this.keyboardType,
     this.obscureText = false,
+    this.validator,
   });
 
   @override
@@ -23,10 +25,14 @@ class AuthTextField extends StatelessWidget {
       children: [
         Text(label, style: KharchaTypography.caption),
         const SizedBox(height: 6),
-        TextField(
+        TextFormField(
           controller: controller,
           keyboardType: keyboardType,
           obscureText: obscureText,
+          validator: validator,
+          autovalidateMode: validator == null
+              ? AutovalidateMode.disabled
+              : AutovalidateMode.onUserInteraction,
           style: KharchaTypography.body,
           decoration: InputDecoration(
             filled: true,
@@ -36,6 +42,15 @@ class AuthTextField extends StatelessWidget {
               borderRadius: BorderRadius.circular(12),
               borderSide: BorderSide.none,
             ),
+            errorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: KharchaColors.danger),
+            ),
+            focusedErrorBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: KharchaColors.danger, width: 2),
+            ),
+            errorStyle: const TextStyle(color: KharchaColors.danger),
           ),
         ),
       ],
