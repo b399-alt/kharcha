@@ -4,6 +4,7 @@ import '../../../../core/constants/typography.dart';
 import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/location_permission_service.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../main_navigation.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import 'onboarding_screen.dart';
@@ -73,6 +74,8 @@ class _SplashScreenState extends State<SplashScreen>
   Future<Widget> _determineDestination() async {
     final hasSession = await AuthController.instance.tryRestoreSession();
     if (!hasSession) return const OnboardingScreen();
+
+    await TransactionStore.instance.loadForCurrentUser();
 
     final alreadyGranted = await LocationPermissionService().isAlreadyGranted();
     if (!alreadyGranted) return const PermissionScreen();

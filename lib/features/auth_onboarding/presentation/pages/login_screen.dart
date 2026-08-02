@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/widgets/auth_text_field.dart';
 import 'permission_screen.dart';
 import 'signup_screen.dart';
@@ -37,6 +38,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isSubmitting = true);
     try {
       await AuthController.instance.logIn(email: email, password: password);
+      await TransactionStore.instance.loadForCurrentUser();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const PermissionScreen()),

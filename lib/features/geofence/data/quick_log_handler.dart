@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:hive_flutter/hive_flutter.dart';
-import '../../../core/storage/hive_setup.dart';
-import '../../../shared/models/transaction.dart';
+import 'package:http/http.dart' as http;
+import '../../../core/config/api_config.dart';
+import '../../../core/services/auth_token_store.dart';
 import '../../../shared/utils/date_format.dart';
 
 const quickLogActionId = 'quick_log_amount';
@@ -25,39 +25,67 @@ void notificationBackgroundResponseHandler(NotificationResponse response) {
   saveQuickLogTransaction(payload, input);
 }
 
-/// Parses the geofence-exit notification's payload and saves a transaction
-/// straight from the typed amount, without opening any app UI. Safe to call
-/// from either the app's normal isolate (Hive already open, e.g. the app
-/// was only backgrounded) or a fresh background isolate spawned just for
-/// this response (Hive not initialized yet) - it brings Hive up itself if
-/// needed rather than assuming which case it's in.
+/// Parses the geofence-exit notification's payload and posts a transaction
+/// straight from the typed amount to the backend, without opening any app
+/// UI. Safe to call from either the app's normal isolate (e.g. the app was
+/// only backgrounded) or a fresh background isolate spawned just for this
+/// response - the JWT lives in OS-keystore-backed secure storage, which
+/// works the same either way, so there's nothing isolate-specific left to
+/// initialize here.
 Future<void> saveQuickLogTransaction(String payload, String amountText) async {
   final amount =
       double.tryParse(amountText.trim().replaceAll(RegExp(r'[^\d.]'), ''));
   if (amount == null || amount <= 0) return;
 
   WidgetsFlutterBinding.ensureInitialized();
-  await _ensureHiveReady();
+
+  String? token;
+  try {
+    // Same defensive timeout AuthController uses around secure storage -
+    // the platform channel behind it can hang rather than fail fast in
+    // some environments (e.g. a widget-test host), so this must never wait
+    // forever from a background isolate with no UI to recover from a hang.
+    token = await AuthTokenStore.read().timeout(const Duration(seconds: 5));
+  } catch (_) {
+    return;
+  }
+  if (token == null) return;
 
   final data = jsonDecode(payload) as Map<String, dynamic>;
   final now = DateTime.now();
 
-  final transaction = Transaction(
-    id: now.millisecondsSinceEpoch.toString(),
-    placeName: data['placeName'] as String,
-    area: data['area'] as String,
-    category: 'other',
-    amount: amount,
-    timeStamp: formatTime12h(now),
-    expenseType: 'personal',
-    paymentMethod: 'cash',
-    date: now,
-    latitude: (data['lat'] as num?)?.toDouble(),
-    longitude: (data['lng'] as num?)?.toDouble(),
-  );
+  final body = jsonEncode({
+    'placeName': data['placeName'] as String,
+    'area': data['area'] as String,
+    'category': 'other',
+    'amount': amount,
+    'timeStamp': formatTime12h(now),
+    'expenseType': 'personal',
+    'paymentMethod': 'cash',
+    'clientTag': null,
+    'date': now.toIso8601String(),
+    'latitude': (data['lat'] as num?)?.toDouble(),
+    'longitude': (data['lng'] as num?)?.toDouble(),
+  });
 
-  final box = Hive.box<Transaction>(HiveBoxes.transactions);
-  await box.put(transaction.id, transaction);
+  http.Response response;
+  try {
+    response = await http
+        .post(
+          Uri.parse('${ApiConfig.baseUrl}/api/transactions'),
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer $token',
+          },
+          body: body,
+        )
+        .timeout(const Duration(seconds: 30));
+  } catch (_) {
+    // Offline/unreachable - nothing more to do from a background isolate
+    // with no visible UI to retry from.
+    return;
+  }
+  if (response.statusCode < 200 || response.statusCode >= 300) return;
 
   // The save above is what actually matters - it's already done by this
   // point. The confirmation notification is just feedback (there's no
@@ -65,19 +93,13 @@ Future<void> saveQuickLogTransaction(String payload, String amountText) async {
   // channel available, notification permission revoked) must never make
   // the save itself look like it failed.
   try {
-    await _showConfirmation(transaction).timeout(const Duration(seconds: 5));
+    await _showConfirmation(
+      amount: amount,
+      placeName: data['placeName'] as String,
+    ).timeout(const Duration(seconds: 5));
   } catch (_) {
     // Best-effort only.
   }
-}
-
-Future<void> _ensureHiveReady() async {
-  if (Hive.isBoxOpen(HiveBoxes.transactions)) return;
-  if (!Hive.isAdapterRegistered(TransactionAdapter().typeId)) {
-    await Hive.initFlutter();
-    Hive.registerAdapter(TransactionAdapter());
-  }
-  await Hive.openBox<Transaction>(HiveBoxes.transactions);
 }
 
 /// There's no visible UI to confirm the save otherwise (this can run with
@@ -85,7 +107,10 @@ Future<void> _ensureHiveReady() async {
 /// feedback the user gets that it actually worked. Uses a fresh plugin
 /// instance rather than NotificationService.instance since a background
 /// isolate can't rely on that singleton having been set up.
-Future<void> _showConfirmation(Transaction transaction) async {
+Future<void> _showConfirmation({
+  required double amount,
+  required String placeName,
+}) async {
   final plugin = FlutterLocalNotificationsPlugin();
   const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
   await plugin.initialize(
@@ -101,8 +126,8 @@ Future<void> _showConfirmation(Transaction transaction) async {
   );
 
   await plugin.show(
-    id: transaction.id.hashCode,
-    title: 'Logged ${_formatRs(transaction.amount)} at ${transaction.placeName}',
+    id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
+    title: 'Logged ${_formatRs(amount)} at $placeName',
     body: 'Tap to open Kharcha and see it in your history.',
     notificationDetails: const NotificationDetails(android: androidDetails),
   );

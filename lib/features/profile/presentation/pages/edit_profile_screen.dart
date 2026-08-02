@@ -168,6 +168,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         ],
                       ),
                     ),
+                    Center(
+                      child: Text(
+                        AuthController.instance.currentUser?.email ?? '',
+                        style: KharchaTypography.caption.copyWith(
+                          color: KharchaColors.textSecondary,
+                        ),
+                      ),
+                    ),
                     const SizedBox(height: 24),
                     _sectionTitle('Name'),
                     const SizedBox(height: 8),

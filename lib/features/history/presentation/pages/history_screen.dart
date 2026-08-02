@@ -1,13 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/storage/hive_setup.dart';
-import '../../../../shared/data/transaction_repository.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/models/mock_data.dart';
-import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
 import '../../../../shared/widgets/transaction_row.dart';
@@ -27,7 +24,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
   String _dateFilter = 'All';
   String _typeFilter = 'All Types';
   DateTimeRange? _customRange;
-  final _repository = TransactionRepository();
 
   List<HistoryEntry> _filterEntries(List<HistoryEntry> entries) {
     return entries.where((entry) {
@@ -85,14 +81,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
     setState(() => _dateFilter = filter);
   }
 
-  void _deleteEntry(HistoryEntry entry) => _repository.delete(entry.transaction.id);
+  Future<void> _deleteEntry(HistoryEntry entry) async {
+    try {
+      await TransactionStore.instance.delete(entry.transaction.id);
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
 
   Future<void> _editEntry(HistoryEntry entry) async {
     final updated = await showAddManualExpenseScreen(
       context,
       existing: entry.transaction,
     );
-    if (updated != null) await _repository.add(updated);
+    if (updated == null) return;
+    try {
+      await TransactionStore.instance.update(updated);
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   void _showDetail(HistoryEntry entry) {
@@ -196,12 +205,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
               ),
             ),
             Expanded(
-              child: ValueListenableBuilder<Box<Transaction>>(
-                valueListenable: Hive.box<Transaction>(
-                  HiveBoxes.transactions,
-                ).listenable(),
-                builder: (context, box, _) {
-                  final entries = box.values
+              child: ListenableBuilder(
+                listenable: TransactionStore.instance,
+                builder: (context, _) {
+                  final entries = TransactionStore.instance.transactions
                       .map((t) => HistoryEntry(transaction: t))
                       .toList();
                   final filtered = _filterEntries(entries);

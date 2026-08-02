@@ -33,7 +33,7 @@ bool _isWithinNepal(double lat, double lng) {
 }
 
 /// Global display-currency preference. All expenses are still entered and
-/// stored in NPR (via the Spend Prompt keypad / Hive) - this only controls
+/// stored in NPR (via the Spend Prompt keypad) - this only controls
 /// how amounts are *shown* app-wide. A single ChangeNotifier (no
 /// provider/riverpod in this project) that screens can listen to directly.
 class CurrencyController extends ChangeNotifier {

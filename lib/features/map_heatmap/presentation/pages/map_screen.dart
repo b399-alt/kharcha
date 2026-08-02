@@ -2,11 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:geolocator/geolocator.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:latlong2/latlong.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/storage/hive_setup.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/date_format.dart';
@@ -168,11 +167,10 @@ class _MapScreenState extends State<MapScreen> {
             ),
             Expanded(
               flex: 55,
-              child: ValueListenableBuilder<Box<Transaction>>(
-                valueListenable:
-                    Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-                builder: (context, box, _) {
-                  return _buildMapArea(_spotsFrom(box.values.toList()));
+              child: ListenableBuilder(
+                listenable: TransactionStore.instance,
+                builder: (context, _) {
+                  return _buildMapArea(_spotsFrom(TransactionStore.instance.transactions));
                 },
               ),
             ),
@@ -375,10 +373,12 @@ class _MapScreenState extends State<MapScreen> {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: ValueListenableBuilder<Box<Transaction>>(
-              valueListenable: Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-              builder: (context, box, _) {
-                final entries = box.values.map((t) => HistoryEntry(transaction: t)).toList();
+            child: ListenableBuilder(
+              listenable: TransactionStore.instance,
+              builder: (context, _) {
+                final entries = TransactionStore.instance.transactions
+                    .map((t) => HistoryEntry(transaction: t))
+                    .toList();
                 final filtered = _filterByRoute(entries)
                   ..sort((a, b) => b.date.compareTo(a.date));
 

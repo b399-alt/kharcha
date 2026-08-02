@@ -1,17 +1,13 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 
-import 'package:kharcha2/core/storage/hive_setup.dart';
+import 'package:kharcha2/core/services/transaction_store.dart';
 import 'package:kharcha2/features/dashboard/presentation/pages/dashboard_screen.dart';
 import 'package:kharcha2/features/geofence/presentation/widgets/spend_prompt_sheet.dart';
 import 'package:kharcha2/features/history/presentation/pages/history_screen.dart';
 import 'package:kharcha2/main.dart';
 import 'package:kharcha2/main_navigation.dart';
-import 'package:kharcha2/shared/data/transaction_repository.dart';
 import 'package:kharcha2/shared/models/transaction.dart';
 import 'package:kharcha2/shared/utils/date_format.dart';
 
@@ -71,27 +67,20 @@ void main() {
   );
 
   group('MainNavigation (post-permission app shell)', () {
-    setUpAll(() async {
-      // Hive.initFlutter() relies on path_provider's platform channel,
-      // which isn't available in plain widget tests. Point Hive at a real
-      // temp directory on the host instead, then set up exactly what
-      // HiveSetup.init() does for the real app.
-      final tempDir = Directory.systemTemp.createTempSync('kharcha_test_');
-      Hive.init(tempDir.path);
-      Hive.registerAdapter(TransactionAdapter());
-      final box = await Hive.openBox<Transaction>(HiveBoxes.transactions);
-
-      // The app itself now ships with zero mock data - these are real
-      // fixture transactions seeded directly into the test's Hive box, the
-      // same way a real user's history would look. Today's two entries
-      // deliberately sum to exactly Rs. 1,240 so the currency-conversion
-      // test's expected $9 figure keeps working; "today" and "yesterday"
-      // are read fresh at seed time.
+    // TransactionStore is now MongoDB-backed with zero local persistence -
+    // there's no real signed-in session in a widget-test environment to
+    // authenticate loadForCurrentUser() with, so tests seed the in-memory
+    // singleton directly via debugSetTransactions() instead, the same way
+    // a real user's history would look once fetched from the server.
+    // Re-seeded before EVERY test (not just once) so mutations one test
+    // makes to the singleton (e.g. a simulated add) never leak into the
+        // next.
+    List<Transaction> freshFixtures() {
       final now = DateTime.now();
       DateTime daysAgo(int days) => DateTime(now.year, now.month, now.day - days);
 
-      await box.putAll({
-        'seed-civil-mall': Transaction(
+      return [
+        Transaction(
           id: 'seed-civil-mall',
           placeName: 'Civil Mall',
           area: 'Sundhara, Kathmandu',
@@ -102,7 +91,7 @@ void main() {
           paymentMethod: 'digital',
           date: daysAgo(0),
         ),
-        'seed-bhatbhateni': Transaction(
+        Transaction(
           id: 'seed-bhatbhateni',
           placeName: 'Bhatbhateni Supermarket',
           area: 'Kupandole, Lalitpur',
@@ -113,7 +102,7 @@ void main() {
           paymentMethod: 'cash',
           date: daysAgo(0),
         ),
-        'seed-roadhouse': Transaction(
+        Transaction(
           id: 'seed-roadhouse',
           placeName: 'Roadhouse Cafe',
           area: 'Thamel, Kathmandu',
@@ -125,7 +114,7 @@ void main() {
           clientTag: 'Arjun Sharma – ITC Meeting',
           date: daysAgo(1),
         ),
-        'seed-salesberry': Transaction(
+        Transaction(
           id: 'seed-salesberry',
           placeName: 'Salesberry',
           area: 'Hattisar, Kathmandu',
@@ -136,7 +125,7 @@ void main() {
           paymentMethod: 'digital',
           date: daysAgo(1),
         ),
-        'seed-himalayan-java': Transaction(
+        Transaction(
           id: 'seed-himalayan-java',
           placeName: 'Himalayan Java',
           area: 'Thamel, Kathmandu',
@@ -147,7 +136,7 @@ void main() {
           paymentMethod: 'digital',
           date: daysAgo(3),
         ),
-        'seed-kalimati': Transaction(
+        Transaction(
           id: 'seed-kalimati',
           placeName: 'Kalimati Vegetable Market',
           area: 'Kalimati, Kathmandu',
@@ -158,7 +147,7 @@ void main() {
           paymentMethod: 'cash',
           date: daysAgo(8),
         ),
-        'seed-pathao': Transaction(
+        Transaction(
           id: 'seed-pathao',
           placeName: 'Pathao Ride',
           area: 'Baneshwor → Thamel',
@@ -169,7 +158,11 @@ void main() {
           paymentMethod: 'digital',
           date: daysAgo(20),
         ),
-      });
+      ];
+    }
+
+    setUp(() {
+      TransactionStore.instance.debugSetTransactions(freshFixtures());
     });
 
     testWidgets(
@@ -204,10 +197,14 @@ void main() {
         // viewport. Scope to the Dashboard's own scroll view - History's
         // ListView is also mounted (IndexedStack) and would otherwise make
         // this ambiguous.
+        // Categories renders its own horizontal ListView (for the pill
+        // row), which sits within the outer ListView's cache extent from
+        // the first frame - .first narrows this to the outer (vertical)
+        // Scrollable, which is what actually needs dragging.
         final dashboardScrollable = find.descendant(
           of: dashboardFinder,
           matching: find.byType(Scrollable),
-        );
+        ).first;
         await tester.scrollUntilVisible(
           find.text('This week'),
           400,
@@ -276,13 +273,13 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('120'), findsOneWidget);
 
-        // Tapping Save Expense pops the sheet with a SpendPromptResult.
-        // In production that result is persisted by whatever opened the
-        // sheet (GeofenceManager for a real geofence exit); replicate that
-        // save here since the test opened the sheet directly. The Hive
-        // write is a real disk write on the genuine event loop rather than
-        // flutter_test's FakeAsync clock, so runAsync() is needed to let it
-        // actually complete before continuing.
+        // Tapping Save Expense pops the sheet with a SpendPromptResult. In
+        // production that result is persisted by whatever opened the sheet
+        // (GeofenceManager for a real geofence exit, over the network). No
+        // real session exists in this test environment, so simulate a
+        // successful save directly on the in-memory store instead of going
+        // through TransactionStore.add() (which would throw - there's no
+        // auth token to send).
         await tester.tap(find.text('Save Expense'));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
@@ -292,29 +289,28 @@ void main() {
         expect(result, isNotNull);
         expect(result!.amount, 120);
 
-        await tester.runAsync(() {
-          final now = DateTime.now();
-          return TransactionRepository().add(
-            Transaction(
-              id: now.millisecondsSinceEpoch.toString(),
-              placeName: place.placeName,
-              area: place.area,
-              category: place.category,
-              amount: result.amount,
-              timeStamp: formatTime12h(now),
-              expenseType: result.expenseType,
-              paymentMethod: result.paymentMethod,
-              clientTag: result.clientTag,
-              date: now,
-            ),
-          );
-        });
+        final now = DateTime.now();
+        TransactionStore.instance.debugSetTransactions([
+          ...TransactionStore.instance.transactions,
+          Transaction(
+            id: now.millisecondsSinceEpoch.toString(),
+            placeName: place.placeName,
+            area: place.area,
+            category: place.category,
+            amount: result.amount,
+            timeStamp: formatTime12h(now),
+            expenseType: result.expenseType,
+            paymentMethod: result.paymentMethod,
+            clientTag: result.clientTag,
+            date: now,
+          ),
+        ]);
         await tester.pump();
 
         // Switch to the History tab and confirm the just-saved expense
-        // actually persisted (proves the Hive wiring is real, not mock).
-        // "History" also appears as the screen's own title once its tab is
-        // mounted, so scope the tap to the nav bar.
+        // shows up (proves TransactionStore's ChangeNotifier wiring is
+        // real, not mock). "History" also appears as the screen's own
+        // title once its tab is mounted, so scope the tap to the nav bar.
         final navBar = find.byKey(const Key('mainBottomNavBar'));
         await tester.tap(
           find.descendant(of: navBar, matching: find.text('History')),
@@ -351,6 +347,14 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
 
+        // Swiping to delete without a real signed-in session hits the
+        // "not logged in" guard in TransactionStore.delete() - History
+        // catches that TransactionException and surfaces a SnackBar
+        // rather than crashing, and the entry stays since nothing was
+        // actually deleted server-side. This proves the failure path is
+        // handled gracefully; the success path is covered by the real
+        // two-account isolation test run against the live backend (see
+        // server/routes/transactions.js).
         final roadhouseRow = find.ancestor(
           of: find.text('Roadhouse Cafe'),
           matching: find.byType(Slidable),
@@ -358,21 +362,9 @@ void main() {
         await tester.drag(roadhouseRow, const Offset(-300, 0));
         await tester.pumpAndSettle();
         await tester.tap(find.text('Delete'));
-        await tester.pumpAndSettle();
+        await tester.pump();
         expect(tester.takeException(), isNull);
-        expect(find.text('Roadhouse Cafe'), findsNothing);
-
-        // Delete the real persisted entry too, proving Hive deletes work.
-        final nangloRow = find.ancestor(
-          of: find.text('Nanglo Cafe'),
-          matching: find.byType(Slidable),
-        );
-        await tester.drag(nangloRow, const Offset(-300, 0));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Delete'));
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
-        expect(find.text('Nanglo Cafe'), findsNothing);
+        expect(find.text('Roadhouse Cafe'), findsOneWidget);
       },
     );
 

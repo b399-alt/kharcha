@@ -2,12 +2,11 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/currency_service.dart';
-import '../../../../core/storage/hive_setup.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
 import '../../../../shared/utils/transaction_stats.dart';
@@ -15,7 +14,6 @@ import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
-import '../../../../shared/models/transaction.dart';
 import 'edit_profile_screen.dart';
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
@@ -55,9 +53,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Your data', style: KharchaTypography.title),
         content: Text(
-          'Expenses are stored locally on this device using Hive. Nothing is '
-          'sent to a server, and your location is never shared with third '
-          'parties beyond the OpenStreetMap lookup needed to name a place.',
+          'Expenses are stored on your account, so they follow you if you '
+          'sign in on another device. Your location is never shared with '
+          'third parties beyond the OpenStreetMap lookup needed to name a '
+          'place.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -80,7 +79,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Delete all data?', style: KharchaTypography.title),
         content: Text(
-          'This permanently deletes every expense saved on this device. '
+          'This permanently deletes every expense saved on your account. '
           'This cannot be undone.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
@@ -105,7 +104,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (confirmed != true || !mounted) return;
 
-    await Hive.box<Transaction>(HiveBoxes.transactions).clear();
+    try {
+      await TransactionStore.instance.deleteAll();
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('All saved expenses were deleted.')),
@@ -151,6 +156,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     await AuthController.instance.logOut();
+    TransactionStore.instance.clear();
 
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -418,10 +424,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildStreakSection() {
-    return ValueListenableBuilder<Box<Transaction>>(
-      valueListenable: Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-      builder: (context, box, _) {
-        final all = box.values.toList();
+    return ListenableBuilder(
+      listenable: TransactionStore.instance,
+      builder: (context, _) {
+        final all = TransactionStore.instance.transactions;
         final budget = AuthController.instance.currentUser?.monthlyBudget ?? 0;
         final badges = computeBadges(all, monthlyBudget: budget);
 

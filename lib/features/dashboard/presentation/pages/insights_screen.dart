@@ -1,10 +1,9 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/storage/hive_setup.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/format.dart';
@@ -24,11 +23,10 @@ class InsightsScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: KharchaColors.background,
       body: SafeArea(
-        child: ValueListenableBuilder<Box<Transaction>>(
-          valueListenable:
-              Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-          builder: (context, box, _) {
-            final combined = box.values.toList();
+        child: ListenableBuilder(
+          listenable: TransactionStore.instance,
+          builder: (context, _) {
+            final combined = TransactionStore.instance.transactions;
 
             if (combined.isEmpty) {
               return _buildEmptyState(context);

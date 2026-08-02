@@ -4,7 +4,7 @@ import 'package:geofence_service/geofence_service.dart';
 import 'package:geolocator/geolocator.dart' as geolocator;
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/osm_geocoding_service.dart';
-import '../../../shared/data/transaction_repository.dart';
+import '../../../core/services/transaction_store.dart';
 import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
 import '../presentation/widgets/spend_prompt_sheet.dart';
@@ -22,7 +22,6 @@ class GeofenceManager {
 
   static final instance = GeofenceManager._();
 
-  final _repository = TransactionRepository();
   DateTime? _demoGeofenceEnteredAt;
   double? _demoGeofenceLat;
   double? _demoGeofenceLng;
@@ -148,23 +147,30 @@ class GeofenceManager {
     });
   }
 
-  Future<void> _saveResult(SpendPromptResult result, VisitedPlace place) {
+  Future<void> _saveResult(SpendPromptResult result, VisitedPlace place) async {
     final now = DateTime.now();
-    return _repository.add(
-      Transaction(
-        id: now.millisecondsSinceEpoch.toString(),
-        placeName: place.placeName,
-        area: place.area,
-        category: place.category,
-        amount: result.amount,
-        timeStamp: formatTime12h(now),
-        expenseType: result.expenseType,
-        paymentMethod: result.paymentMethod,
-        clientTag: result.clientTag,
-        date: now,
-        latitude: place.latitude,
-        longitude: place.longitude,
-      ),
-    );
+    try {
+      await TransactionStore.instance.add(
+        Transaction(
+          id: now.millisecondsSinceEpoch.toString(),
+          placeName: place.placeName,
+          area: place.area,
+          category: place.category,
+          amount: result.amount,
+          timeStamp: formatTime12h(now),
+          expenseType: result.expenseType,
+          paymentMethod: result.paymentMethod,
+          clientTag: result.clientTag,
+          date: now,
+          latitude: place.latitude,
+          longitude: place.longitude,
+        ),
+      );
+    } on TransactionException catch (e) {
+      // Best-effort, same as the rest of the geofence flow - there's no
+      // reliable UI surface left open by the time this resolves (the Spend
+      // Prompt sheet has already closed).
+      debugPrint('Failed to save geofence expense: ${e.message}');
+    }
   }
 }

@@ -1,13 +1,12 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/storage/hive_setup.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/date_format.dart';
@@ -170,11 +169,10 @@ class _ExportScreenState extends State<ExportScreen> {
     return Scaffold(
       backgroundColor: KharchaColors.background,
       body: SafeArea(
-        child: ValueListenableBuilder<Box<Transaction>>(
-          valueListenable:
-              Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-          builder: (context, box, _) {
-            final combined = box.values.toList();
+        child: ListenableBuilder(
+          listenable: TransactionStore.instance,
+          builder: (context, _) {
+            final combined = TransactionStore.instance.transactions;
             final filtered = _filtered(combined);
             final rows = _grouped(filtered);
             final total = filtered.fold<double>(0, (s, t) => s + t.amount);

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/widgets/auth_text_field.dart';
 import '../../../../shared/widgets/avatar_picker.dart';
 import 'budget_onboarding_screen.dart';
@@ -44,6 +45,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
         password: _passwordController.text,
         photoBase64: _photoBase64,
       );
+      await TransactionStore.instance.loadForCurrentUser();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(builder: (_) => const BudgetOnboardingScreen()),

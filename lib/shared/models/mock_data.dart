@@ -42,7 +42,7 @@ Color colorForCategory(String category) {
   return _categoryColors[category] ?? KharchaColors.textSecondary;
 }
 
-/// Pairs a real, persisted Hive [Transaction] with a flag so screens that
+/// Pairs a real, server-persisted [Transaction] with a flag so screens that
 /// merge multiple sources can tell what's actually deletable/editable.
 /// [isPersisted] is always true now that there's no mock data left to mix
 /// in, but callers still check it defensively.

@@ -1,14 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
-import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
-import '../../../../core/storage/hive_setup.dart';
+import '../../../../core/services/transaction_store.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
-import '../../../../shared/data/transaction_repository.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/format.dart';
@@ -19,7 +17,6 @@ import '../../../../shared/widgets/budget_progress_bar.dart';
 import '../../../../shared/widgets/category_pill.dart';
 import '../../../../shared/widgets/transaction_row.dart';
 import '../../../../shared/widgets/weekly_bar_chart.dart';
-import '../../../../shared/widgets/weekly_ring_chart.dart';
 
 const _viewFilters = ['All', 'Personal', 'Work', 'Family'];
 
@@ -35,7 +32,6 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   String _selectedView = 'All';
   bool _trackingOn = true;
-  final _repository = TransactionRepository();
 
   String get _greeting {
     final hour = DateTime.now().hour;
@@ -77,14 +73,33 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   Future<void> _editTransaction(Transaction t) async {
     final updated = await showAddManualExpenseScreen(context, existing: t);
-    if (updated != null) await _repository.add(updated);
+    if (updated == null) return;
+    try {
+      await TransactionStore.instance.update(updated);
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
-  void _deleteTransaction(Transaction t) => _repository.delete(t.id);
+  Future<void> _deleteTransaction(Transaction t) async {
+    try {
+      await TransactionStore.instance.delete(t.id);
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
 
   Future<void> _addManualExpense() async {
     final created = await showAddManualExpenseScreen(context);
-    if (created != null) await _repository.add(created);
+    if (created == null) return;
+    try {
+      await TransactionStore.instance.add(created);
+    } on TransactionException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   @override
@@ -92,11 +107,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Scaffold(
       backgroundColor: KharchaColors.background,
       body: SafeArea(
-        child: ValueListenableBuilder<Box<Transaction>>(
-          valueListenable:
-              Hive.box<Transaction>(HiveBoxes.transactions).listenable(),
-          builder: (context, box, _) {
-            final all = box.values.toList();
+        child: ListenableBuilder(
+          listenable: TransactionStore.instance,
+          builder: (context, _) {
+            final all = TransactionStore.instance.transactions;
             final now = DateTime.now();
 
             final todayTx = transactionsOn(all, now);
@@ -109,8 +123,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             final percentUsed = monthlyBudget == 0 ? 0.0 : monthSpent / monthlyBudget * 100;
 
             final week = weeklyPoints(all);
-            final weekSpent = week.fold(0.0, (sum, p) => sum + p.amount);
-            final weeklyAllowance = monthlyBudget / 4.345;
 
             final showEndOfDay = now.hour >= 18;
 
@@ -129,8 +141,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ),
                 const SizedBox(height: 16),
                 _buildBudgetSection(monthSpent, monthlyBudget, percentUsed),
-                const SizedBox(height: 16),
-                WeeklyRingChart(spent: weekSpent, allowance: weeklyAllowance),
                 const SizedBox(height: 20),
                 const Text('Categories', style: KharchaTypography.title),
                 const SizedBox(height: 12),

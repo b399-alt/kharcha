@@ -1,7 +1,8 @@
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
-import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import '../config/api_config.dart';
+import 'auth_token_store.dart';
 
 class AuthUser {
   final String id;
@@ -45,10 +46,6 @@ class AuthController extends ChangeNotifier {
 
   static final instance = AuthController._();
 
-  static const _baseUrl = 'https://kharcha-3dlf.onrender.com';
-  static const _tokenKey = 'kharcha_auth_token';
-  final _storage = const FlutterSecureStorage();
-
   AuthUser? currentUser;
 
   /// Reads a stored token (if any) and validates it against the server.
@@ -61,18 +58,16 @@ class AuthController extends ChangeNotifier {
       // implementation in a plain widget-test environment and can hang
       // rather than fail fast, so this needs its own timeout - not just
       // the network call below.
-      final token = await _storage
-          .read(key: _tokenKey)
-          .timeout(const Duration(seconds: 2));
+      final token = await AuthTokenStore.read().timeout(const Duration(seconds: 2));
       if (token == null) return false;
 
       final response = await http.get(
-        Uri.parse('$_baseUrl/api/auth/me'),
+        Uri.parse('${ApiConfig.baseUrl}/api/auth/me'),
         headers: {'Authorization': 'Bearer $token'},
       ).timeout(const Duration(seconds: 60));
 
       if (response.statusCode != 200) {
-        await _storage.delete(key: _tokenKey);
+        await AuthTokenStore.delete();
         return false;
       }
 
@@ -150,7 +145,7 @@ class AuthController extends ChangeNotifier {
     required String currentPassword,
     required String newPassword,
   }) async {
-    final token = await _storage.read(key: _tokenKey);
+    final token = await AuthTokenStore.read();
     if (token == null) {
       throw const AuthException('You need to be logged in to change your password.');
     }
@@ -159,7 +154,7 @@ class AuthController extends ChangeNotifier {
     try {
       response = await http
           .put(
-            Uri.parse('$_baseUrl/api/auth/password'),
+            Uri.parse('${ApiConfig.baseUrl}/api/auth/password'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -193,7 +188,7 @@ class AuthController extends ChangeNotifier {
   /// Shared PUT-with-Bearer-token helper for the handful of "update one
   /// field on the signed-in user, get the updated user back" endpoints.
   Future<void> _authorizedRequest(String path, Map<String, dynamic> body) async {
-    final token = await _storage.read(key: _tokenKey);
+    final token = await AuthTokenStore.read();
     if (token == null) {
       throw const AuthException('You need to be logged in to do that.');
     }
@@ -202,7 +197,7 @@ class AuthController extends ChangeNotifier {
     try {
       response = await http
           .put(
-            Uri.parse('$_baseUrl$path'),
+            Uri.parse('${ApiConfig.baseUrl}$path'),
             headers: {
               'Content-Type': 'application/json',
               'Authorization': 'Bearer $token',
@@ -236,7 +231,7 @@ class AuthController extends ChangeNotifier {
     try {
       response = await http
           .post(
-            Uri.parse('$_baseUrl$path'),
+            Uri.parse('${ApiConfig.baseUrl}$path'),
             headers: {'Content-Type': 'application/json'},
             body: jsonEncode(body),
           )
@@ -259,7 +254,7 @@ class AuthController extends ChangeNotifier {
     }
 
     try {
-      await _storage.write(key: _tokenKey, value: decoded['token'] as String);
+      await AuthTokenStore.write(decoded['token'] as String);
     } catch (_) {
       // If the token can't be persisted (e.g. keystore failure), the user
       // still successfully authenticated for this session - just note that
@@ -271,7 +266,7 @@ class AuthController extends ChangeNotifier {
 
   Future<void> logOut() async {
     try {
-      await _storage.delete(key: _tokenKey);
+      await AuthTokenStore.delete();
     } catch (_) {
       // Best-effort - still clear the in-memory session below.
     }
