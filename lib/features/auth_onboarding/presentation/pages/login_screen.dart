@@ -37,7 +37,6 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isSubmitting = true);
     try {
       await AuthController.instance.logIn(email: email, password: password);
-      // Wait for the store to load before moving on
       await TransactionStore.instance.loadForCurrentUser();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -47,19 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(e.message),
-          backgroundColor: KharchaColors.error,
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('An unexpected error occurred.'),
-          backgroundColor: KharchaColors.error,
-        ),
+        SnackBar(content: Text(e.message), backgroundColor: KharchaColors.danger),
       );
     }
   }
@@ -76,63 +63,24 @@ class _LoginScreenState extends State<LoginScreen> {
       backgroundColor: KharchaColors.background,
       body: Stack(
         children: [
-          // Background Gradient Elements
-          Positioned.fill(
-            child: Container(
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.bottomLeft,
-                  end: Alignment.topRight,
-                  colors: [
-                    KharchaColors.surfaceContainerLowest,
-                    KharchaColors.background,
-                    KharchaColors.surfaceContainerLow,
-                  ],
-                ),
-              ),
-            ),
-          ),
           Positioned(
             top: -100,
             right: -50,
-            child: Container(
-              width: 300,
-              height: 300,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: KharchaColors.primary.withOpacity(0.1),
-              ),
-              child: BackdropFilter(
-                filter: ColorFilter.mode(
-                  KharchaColors.primary.withOpacity(0.1),
-                  BlendMode.srcOver,
-                ),
-                child: Container(),
-              ),
-            ),
+            child: _BackgroundGlow(color: KharchaColors.primary),
           ),
-          // Main Content
           SafeArea(
             child: SingleChildScrollView(
               padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
               child: Column(
                 children: [
-                  // Header
                   const SizedBox(height: 20),
                   Container(
                     width: 64,
                     height: 64,
                     decoration: BoxDecoration(
-                      color: KharchaColors.surfaceContainerHigh,
+                      color: KharchaColors.surfaceElevated,
                       borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: Colors.white.withOpacity(0.05)),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withOpacity(0.3),
-                          blurRadius: 20,
-                          offset: const Offset(0, 10),
-                        )
-                      ],
+                      border: Border.all(color: KharchaColors.border),
                     ),
                     child: const Icon(
                       Icons.account_balance_wallet,
@@ -143,25 +91,24 @@ class _LoginScreenState extends State<LoginScreen> {
                   const SizedBox(height: 24),
                   const Text(
                     'Welcome back',
-                    style: KharchaTypography.headlineLgMobile,
+                    style: KharchaTypography.titleLarge,
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 8),
                   Text(
-                    'Sign in to manage your digital wealth.',
-                    style: KharchaTypography.bodyMd.copyWith(
-                      color: KharchaColors.onSurfaceVariant,
+                    'Log in to pick up right where you left off.',
+                    style: KharchaTypography.body.copyWith(
+                      color: KharchaColors.textSecondary,
                     ),
                     textAlign: TextAlign.center,
                   ),
                   const SizedBox(height: 40),
-                  // Form Container (Glass Panel)
                   Container(
-                    padding: const EdgeInsets.all(32),
+                    padding: const EdgeInsets.all(24),
                     decoration: BoxDecoration(
-                      color: KharchaColors.glassBackground,
+                      color: KharchaColors.surface,
                       borderRadius: BorderRadius.circular(24),
-                      border: Border.all(color: KharchaColors.glassBorder),
+                      border: Border.all(color: KharchaColors.border),
                     ),
                     child: Form(
                       key: _formKey,
@@ -170,7 +117,7 @@ class _LoginScreenState extends State<LoginScreen> {
                         children: [
                           AuthTextField(
                             label: 'Email',
-                            placeholder: 'name@financeflow.com',
+                            placeholder: 'name@example.com',
                             prefixIcon: Icons.mail_outline,
                             controller: _emailController,
                             keyboardType: TextInputType.emailAddress,
@@ -191,23 +138,20 @@ class _LoginScreenState extends State<LoginScreen> {
                                 padding: EdgeInsets.only(left: 4.0),
                                 child: Text(
                                   'PASSWORD',
-                                  style: KharchaTypography.labelSm,
+                                  style: KharchaTypography.tagLabel,
                                 ),
                               ),
-                              GestureDetector(
-                                onTap: () {}, // Forgot password logic
-                                child: Text(
-                                  'Forgot?',
-                                  style: KharchaTypography.labelSm.copyWith(
-                                    color: KharchaColors.onSurfaceVariant,
-                                  ),
+                              Text(
+                                'Forgot?',
+                                style: KharchaTypography.tagLabel.copyWith(
+                                  color: KharchaColors.textMuted,
                                 ),
                               ),
                             ],
                           ),
                           const SizedBox(height: 8),
                           AuthTextField(
-                            label: '', // Label handled above for custom row
+                            label: '', // Label handled above for the "Forgot?" row
                             placeholder: '••••••••',
                             prefixIcon: Icons.lock_outline,
                             controller: _passwordController,
@@ -217,72 +161,61 @@ class _LoginScreenState extends State<LoginScreen> {
                                 : null,
                           ),
                           const SizedBox(height: 32),
-                          // Log In Button
                           SizedBox(
                             width: double.infinity,
                             child: ElevatedButton(
                               onPressed: _isSubmitting ? null : _submit,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: KharchaColors.primaryContainer,
-                                foregroundColor: KharchaColors.onPrimaryContainer,
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                elevation: 0,
-                              ).copyWith(
-                                overlayColor: WidgetStateProperty.all(
-                                  Colors.white.withOpacity(0.1),
-                                ),
-                              ),
                               child: _isSubmitting
                                   ? const SizedBox(
-                                      width: 24,
-                                      height: 24,
+                                      width: 20,
+                                      height: 20,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: KharchaColors.onPrimaryContainer,
+                                        color: Colors.white,
                                       ),
                                     )
-                                  : Row(
-                                      mainAxisAlignment: MainAxisAlignment.center,
-                                      children: const [
-                                        Text(
-                                          'Log In',
-                                          style: KharchaTypography.headlineMd,
-                                        ),
-                                        SizedBox(width: 8),
-                                        Icon(Icons.arrow_forward, size: 20),
-                                      ],
-                                    ),
+                                  : const Text('Log In'),
                             ),
                           ),
+                          if (_isSubmitting) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              'The server may take up to a minute to wake up if it has '
+                              "been idle - hang tight, it's still working.",
+                              textAlign: TextAlign.center,
+                              style: KharchaTypography.caption.copyWith(
+                                color: KharchaColors.textMuted,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(height: 32),
-                  // Footer Link
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Text(
-                        "Don't have an account?",
-                        style: KharchaTypography.bodyMd.copyWith(
-                          color: KharchaColors.onSurfaceVariant,
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: _goToSignUp,
-                        child: Text(
-                          'Sign up',
-                          style: KharchaTypography.bodyMd.copyWith(
-                            color: KharchaColors.primary,
-                            fontWeight: FontWeight.w600,
+                  const SizedBox(height: 24),
+                  Center(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          "Don't have an account?",
+                          style: KharchaTypography.body.copyWith(
+                            color: KharchaColors.textSecondary,
                           ),
                         ),
-                      ),
-                    ],
+                        TextButton(
+                          onPressed: _isSubmitting ? null : _goToSignUp,
+                          child: Text(
+                            'Sign up',
+                            style: KharchaTypography.body.copyWith(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w600,
+                              color: KharchaColors.primary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                   const SizedBox(height: 20),
                 ],
@@ -290,6 +223,24 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _BackgroundGlow extends StatelessWidget {
+  final Color color;
+
+  const _BackgroundGlow({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 300,
+      height: 300,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color.withValues(alpha: 0.06),
       ),
     );
   }

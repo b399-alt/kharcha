@@ -106,7 +106,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
           Positioned(
             bottom: -100,
             left: -80,
-            child: _BackgroundGlow(color: KharchaColors.secondary),
+            child: _BackgroundGlow(color: KharchaColors.primary),
           ),
           SafeArea(
             child: Column(
@@ -135,14 +135,14 @@ class _SignUpScreenState extends State<SignUpScreen> {
                         children: [
                           const Text(
                             'Create your account',
-                            style: KharchaTypography.headlineLgMobile,
+                            style: KharchaTypography.titleLarge,
                           ),
                           const SizedBox(height: 8),
                           Text(
                             'Your expenses stay on this device - this account is '
                             'just so you can sign in.',
-                            style: KharchaTypography.bodyMd.copyWith(
-                              color: KharchaColors.onSurfaceVariant,
+                            style: KharchaTypography.body.copyWith(
+                              color: KharchaColors.textSecondary,
                             ),
                           ),
                           const SizedBox(height: 32),
@@ -161,7 +161,7 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                     _photoBase64 == null
                                         ? 'Add a photo (optional)'
                                         : 'Remove photo',
-                                    style: KharchaTypography.labelSm.copyWith(
+                                    style: KharchaTypography.tagLabel.copyWith(
                                       color: KharchaColors.primary,
                                     ),
                                   ),
@@ -217,22 +217,13 @@ class _SignUpScreenState extends State<SignUpScreen> {
                             width: double.infinity,
                             child: ElevatedButton(
                               onPressed: _isSubmitting ? null : _submit,
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: KharchaColors.primaryContainer,
-                                foregroundColor: KharchaColors.onPrimaryContainer,
-                                padding: const EdgeInsets.symmetric(vertical: 16),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(999),
-                                ),
-                                elevation: 0,
-                              ),
                               child: _isSubmitting
                                   ? const SizedBox(
                                       width: 20,
                                       height: 20,
                                       child: CircularProgressIndicator(
                                         strokeWidth: 2,
-                                        color: KharchaColors.onPrimaryContainer,
+                                        color: Colors.white,
                                       ),
                                     )
                                   : const Text('Sign Up'),
@@ -256,8 +247,8 @@ class _SignUpScreenState extends State<SignUpScreen> {
                               children: [
                                 Text(
                                   'Already have an account?',
-                                  style: KharchaTypography.bodyMd.copyWith(
-                                    color: KharchaColors.onSurfaceVariant,
+                                  style: KharchaTypography.body.copyWith(
+                                    color: KharchaColors.textSecondary,
                                   ),
                                 ),
                                 TextButton(
@@ -265,9 +256,10 @@ class _SignUpScreenState extends State<SignUpScreen> {
                                       _isSubmitting ? null : () => Navigator.of(context).pop(),
                                   child: Text(
                                     'Log in',
-                                    style: KharchaTypography.bodyMd.copyWith(
-                                      color: KharchaColors.primary,
+                                    style: KharchaTypography.body.copyWith(
+                                      fontSize: 16,
                                       fontWeight: FontWeight.w600,
+                                      color: KharchaColors.primary,
                                     ),
                                   ),
                                 ),

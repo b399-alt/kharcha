@@ -57,7 +57,7 @@ class _AuthTextFieldState extends State<AuthTextField> {
           padding: const EdgeInsets.only(left: 4.0),
           child: Text(
             widget.label.toUpperCase(),
-            style: KharchaTypography.labelSm,
+            style: KharchaTypography.tagLabel,
           ),
         ),
         const SizedBox(height: 8),
@@ -68,7 +68,7 @@ class _AuthTextFieldState extends State<AuthTextField> {
             boxShadow: _isFocused
                 ? [
                     BoxShadow(
-                      color: KharchaColors.primaryContainer.withOpacity(0.2),
+                      color: KharchaColors.primary.withValues(alpha: 0.2),
                       blurRadius: 0,
                       spreadRadius: 2,
                     )
@@ -84,14 +84,14 @@ class _AuthTextFieldState extends State<AuthTextField> {
             autovalidateMode: widget.validator == null
                 ? AutovalidateMode.disabled
                 : AutovalidateMode.onUserInteraction,
-            style: KharchaTypography.bodyMd,
+            style: KharchaTypography.body,
             decoration: InputDecoration(
               hintText: widget.placeholder,
-              hintStyle: KharchaTypography.bodyMd.copyWith(
-                color: KharchaColors.onSurfaceVariant.withOpacity(0.4),
+              hintStyle: KharchaTypography.body.copyWith(
+                color: KharchaColors.textMuted,
               ),
               filled: true,
-              fillColor: KharchaColors.surfaceContainerLow,
+              fillColor: KharchaColors.surface,
               contentPadding: const EdgeInsets.symmetric(
                 horizontal: 16,
                 vertical: 14,
@@ -103,14 +103,14 @@ class _AuthTextFieldState extends State<AuthTextField> {
                       size: 20,
                       color: _isFocused
                           ? KharchaColors.primary
-                          : KharchaColors.onSurfaceVariant,
+                          : KharchaColors.textSecondary,
                     ),
               suffixIcon: widget.obscureText
                   ? IconButton(
                       icon: Icon(
                         _obscureText ? Icons.visibility : Icons.visibility_off,
                         size: 20,
-                        color: KharchaColors.onSurfaceVariant,
+                        color: KharchaColors.textSecondary,
                       ),
                       onPressed: () {
                         setState(() {
@@ -121,29 +121,25 @@ class _AuthTextFieldState extends State<AuthTextField> {
                   : null,
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: KharchaColors.outlineVariant,
-                ),
+                borderSide: const BorderSide(color: KharchaColors.border),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(
-                  color: KharchaColors.primaryContainer,
-                ),
+                borderSide: const BorderSide(color: KharchaColors.primary),
               ),
               errorBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
-                borderSide: const BorderSide(color: KharchaColors.error),
+                borderSide: const BorderSide(color: KharchaColors.danger),
               ),
               focusedErrorBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(12),
                 borderSide: const BorderSide(
-                  color: KharchaColors.error,
+                  color: KharchaColors.danger,
                   width: 2,
                 ),
               ),
-              errorStyle: KharchaTypography.labelSm.copyWith(
-                color: KharchaColors.error,
+              errorStyle: KharchaTypography.tagLabel.copyWith(
+                color: KharchaColors.danger,
               ),
             ),
           ),

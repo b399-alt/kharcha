@@ -30,7 +30,6 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
         : AuthController.instance.currentUser!.monthlyBudget.toStringAsFixed(0),
   );
 
-  bool _alertAt80 = true;
   bool _alertWhenExceeded = true;
   bool _weeklyDigest = false;
   bool _endOfDaySummary = false;
@@ -117,11 +116,6 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
                     const SizedBox(height: 24),
                     const Text('Alerts', style: KharchaTypography.tagLabel),
                     const SizedBox(height: 8),
-                    _toggleRow(
-                      'Alert at 80% of monthly budget',
-                      _alertAt80,
-                      (v) => setState(() => _alertAt80 = v),
-                    ),
                     _toggleRow(
                       'Alert when budget exceeded',
                       _alertWhenExceeded,
