@@ -3,9 +3,13 @@ import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/currency_service.dart';
 import '../../../../core/storage/hive_setup.dart';
+import '../../../../shared/utils/date_format.dart';
+import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
+import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
@@ -101,6 +105,53 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('All saved expenses were deleted.')),
+    );
+  }
+
+  Future<void> _confirmLogOut() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text('Log out?', style: KharchaTypography.title),
+        content: Text(
+          'Location tracking will stop. Your saved expenses stay on this '
+          'device and will be here when you sign back in.',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(
+              'Log out',
+              style: TextStyle(color: KharchaColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    try {
+      await GeofenceManager.instance.stop();
+    } catch (_) {
+      // Nothing was running (e.g. permission was never granted) - fine.
+    }
+
+    await AuthController.instance.logOut();
+
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const SplashScreen()),
+      (route) => false,
     );
   }
 
@@ -259,6 +310,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 () => _showComingSoon('App rating'),
               ),
             ]),
+            _buildSection('ACCOUNT', [
+              _navRow(
+                FeatherIcons.logOut,
+                'Log out',
+                _confirmLogOut,
+                danger: true,
+              ),
+            ]),
           ],
         ),
       ),
@@ -266,6 +325,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Widget _buildHeader() {
+    final user = AuthController.instance.currentUser;
+    final name = user?.name ?? 'Guest';
+    final memberSince = user != null
+        ? 'Member since ${kMonthNames[user.createdAt.month - 1]} ${user.createdAt.year}'
+        : 'Not signed in';
+
     return Row(
       children: [
         Container(
@@ -276,9 +341,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
             shape: BoxShape.circle,
           ),
           alignment: Alignment.center,
-          child: const Text(
-            MockUser.initials,
-            style: TextStyle(
+          child: Text(
+            _initialsFor(name),
+            style: const TextStyle(
               fontFamily: KharchaTypography.fontFamily,
               fontSize: 22,
               fontWeight: FontWeight.w700,
@@ -287,18 +352,26 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ),
         ),
         const SizedBox(width: 16),
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(MockUser.name, style: KharchaTypography.title),
-              SizedBox(height: 2),
-              Text(MockUser.memberSince, style: KharchaTypography.caption),
+              Text(name, style: KharchaTypography.title),
+              const SizedBox(height: 2),
+              Text(memberSince, style: KharchaTypography.caption),
             ],
           ),
         ),
       ],
     );
+  }
+
+  String _initialsFor(String name) {
+    final parts =
+        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parts.isEmpty) return '?';
+    if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
   }
 
   Widget _buildStreakSection() {

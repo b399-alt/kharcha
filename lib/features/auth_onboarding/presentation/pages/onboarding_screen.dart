@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import 'permission_screen.dart';
+import 'login_screen.dart';
 
 class _OnboardingSlideData {
   final IconData icon;
@@ -48,15 +48,15 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _currentPage = 0;
 
-  void _goToPermission() {
+  void _goToLogin() {
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const PermissionScreen()),
+      MaterialPageRoute(builder: (_) => const LoginScreen()),
     );
   }
 
   void _onNext() {
     if (_currentPage == _slides.length - 1) {
-      _goToPermission();
+      _goToLogin();
     } else {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 300),
@@ -85,7 +85,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(right: 8, top: 8),
                 child: TextButton(
-                  onPressed: isLastSlide ? null : _goToPermission,
+                  onPressed: isLastSlide ? null : _goToLogin,
                   child: Text(
                     'Skip',
                     style: KharchaTypography.body.copyWith(

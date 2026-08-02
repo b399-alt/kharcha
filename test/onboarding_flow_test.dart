@@ -7,25 +7,31 @@ import 'package:hive_flutter/hive_flutter.dart';
 
 import 'package:kharcha2/core/storage/hive_setup.dart';
 import 'package:kharcha2/features/dashboard/presentation/pages/dashboard_screen.dart';
+import 'package:kharcha2/features/geofence/presentation/widgets/spend_prompt_sheet.dart';
 import 'package:kharcha2/features/history/presentation/pages/history_screen.dart';
 import 'package:kharcha2/main.dart';
 import 'package:kharcha2/main_navigation.dart';
+import 'package:kharcha2/shared/data/transaction_repository.dart';
 import 'package:kharcha2/shared/models/transaction.dart';
+import 'package:kharcha2/shared/utils/date_format.dart';
 
 void main() {
   testWidgets(
-    'Splash -> onboarding -> permission screen renders without exceptions',
+    'Splash -> onboarding -> login/signup screens render without exceptions',
     (WidgetTester tester) async {
-      // Deliberately stops at the Permission screen without tapping "Allow
-      // Location Access": that button now calls real geolocator /
+      // Deliberately stops at the Login/Signup screens without submitting
+      // either form: submitting calls the real deployed auth backend over
+      // the network, which isn't available in the widget-test environment
+      // and would hang pumpAndSettle. Tapping "Allow Location Access" on
+      // the Permission screen beyond that calls real geolocator /
       // geofence_service / flutter_local_notifications platform channels,
-      // which don't exist in the widget-test environment and hang
-      // pumpAndSettle. Real-device testing covers that path (see project
+      // same story. Real-device testing covers both paths (see project
       // notes) - this test only covers the pure-Flutter screens.
       await tester.pumpWidget(const KharchaApp());
       expect(tester.takeException(), isNull);
 
-      // Splash auto-navigates to onboarding after 2.5s.
+      // Splash auto-navigates to onboarding after 2.5s (no stored session,
+      // so tryRestoreSession() resolves well within that window).
       await tester.pump(const Duration(milliseconds: 2600));
       await tester.pump(const Duration(milliseconds: 400));
       expect(tester.takeException(), isNull);
@@ -43,13 +49,24 @@ void main() {
       expect(tester.takeException(), isNull);
       expect(find.text('See where money goes'), findsOneWidget);
 
-      // Slide 3 -> Permission screen
+      // Slide 3 -> Login screen
       await tester.tap(find.text('Get Started'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('One permission needed'), findsOneWidget);
-      expect(find.text('Allow Location Access'), findsOneWidget);
-      expect(find.text('Runs quietly in the background'), findsOneWidget);
+      expect(find.text('Welcome back'), findsOneWidget);
+      expect(find.text('Log In'), findsOneWidget);
+
+      // Login -> Sign Up and back, without submitting either form.
+      await tester.tap(find.text("Don't have an account? Sign up"));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Create your account'), findsOneWidget);
+      expect(find.text('Sign Up'), findsOneWidget);
+
+      await tester.tap(find.text('Already have an account? Log in'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Welcome back'), findsOneWidget);
     },
   );
 
@@ -111,9 +128,21 @@ void main() {
         expect(find.text('Recent transactions'), findsOneWidget);
         expect(find.text("Family expenses aren't tagged yet."), findsOneWidget);
 
-        // Trigger the Spend Prompt sheet (simulated geo-exit) and save an
-        // expense through the full amount-entry + type-toggle flow.
-        await tester.tap(find.text('Simulate geo-exit'));
+        // Open the Spend Prompt sheet directly (mirrors what a real geofence
+        // exit does via GeofenceManager - Dashboard no longer ships a demo
+        // trigger button for this in production) and save an expense
+        // through the full amount-entry + type-toggle flow.
+        const place = VisitedPlace(
+          placeName: 'Nanglo Cafe',
+          area: 'Durbar Marg, Kathmandu',
+          category: 'food',
+          exitTime: '5:42 PM',
+          visitMinutes: 18,
+        );
+        final resultFuture = showSpendPromptSheet(
+          tester.element(dashboardFinder),
+          place: place,
+        );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Nanglo Cafe'), findsOneWidget);
@@ -157,19 +186,40 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.text('120'), findsOneWidget);
 
-        // The Save Expense flow awaits a real Hive disk write, which runs
-        // on the genuine event loop rather than flutter_test's FakeAsync
-        // clock - runAsync() steps outside FakeAsync so that real I/O
-        // actually completes before continuing. A bounded pump afterward
-        // (not pumpAndSettle) avoids racing the SnackBar's own auto-dismiss
-        // timer.
+        // Tapping Save Expense pops the sheet with a SpendPromptResult.
+        // In production that result is persisted by whatever opened the
+        // sheet (GeofenceManager for a real geofence exit); replicate that
+        // save here since the test opened the sheet directly. The Hive
+        // write is a real disk write on the genuine event loop rather than
+        // flutter_test's FakeAsync clock, so runAsync() is needed to let it
+        // actually complete before continuing.
         await tester.tap(find.text('Save Expense'));
-        await tester.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('How much did you spend here?'), findsNothing);
-        expect(find.text('Saved Rs. 120 at Nanglo Cafe'), findsOneWidget);
+
+        final result = await resultFuture;
+        expect(result, isNotNull);
+        expect(result!.amount, 120);
+
+        await tester.runAsync(() {
+          final now = DateTime.now();
+          return TransactionRepository().add(
+            Transaction(
+              id: now.millisecondsSinceEpoch.toString(),
+              placeName: place.placeName,
+              area: place.area,
+              category: place.category,
+              amount: result.amount,
+              timeStamp: formatTime12h(now),
+              expenseType: result.expenseType,
+              paymentMethod: result.paymentMethod,
+              clientTag: result.clientTag,
+              date: now,
+            ),
+          );
+        });
+        await tester.pump();
 
         // Switch to the History tab and confirm the just-saved expense
         // actually persisted (proves the Hive wiring is real, not mock).
@@ -266,7 +316,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
-      expect(find.text('Sujata Dahal'), findsOneWidget);
+      // No auth session in this test (MainNavigation is pumped directly,
+      // bypassing Login/Signup), so Profile falls back to its "not signed
+      // in" display rather than a real user's name.
+      expect(find.text('Guest'), findsOneWidget);
       expect(find.text('🔥 6-day streak'), findsOneWidget);
 
       // Toggle a switch.

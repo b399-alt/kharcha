@@ -14,7 +14,12 @@ function signToken(user) {
 }
 
 function userPayload(user) {
-  return { id: user._id.toString(), name: user.name, email: user.email };
+  return {
+    id: user._id.toString(),
+    name: user.name,
+    email: user.email,
+    createdAt: user.createdAt.toISOString(),
+  };
 }
 
 router.post('/signup', async (req, res) => {
