@@ -1,7 +1,11 @@
 import 'package:flutter/material.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../../core/services/location_permission_service.dart';
+import '../../../../main_navigation.dart';
+import '../../../geofence/data/geofence_manager.dart';
 import 'onboarding_screen.dart';
 import 'permission_screen.dart';
 
@@ -34,33 +38,53 @@ class _SplashScreenState extends State<SplashScreen>
   }
 
   Future<void> _resolveStartDestination() async {
-    // Always show the pulse for at least this long, but a stored session
-    // needs a real network round-trip to validate (and the free-tier
-    // server can take up to ~50s to wake from idle) - flag that on screen
-    // once the minimum splash time has passed and it's still checking.
-    var sessionResolved = false;
+    // Always show the pulse for at least this long, but resolving where to
+    // go can take longer - a stored session needs a real network
+    // round-trip to validate (the free-tier server can take up to ~50s to
+    // wake from idle), and a returning user also needs a GPS read to
+    // restart the geofence watcher. Flag that on screen once the minimum
+    // splash time has passed and it's still working.
+    var resolved = false;
     final minSplash = Future.delayed(const Duration(milliseconds: 2500));
-    final sessionCheck = AuthController.instance.tryRestoreSession().then((v) {
-      sessionResolved = true;
+    final destinationFuture = _determineDestination().then((v) {
+      resolved = true;
       return v;
     });
 
     minSplash.then((_) {
-      if (mounted && !sessionResolved) {
+      if (mounted && !resolved) {
         setState(() => _checkingSession = true);
       }
     });
 
-    final hasSession = await sessionCheck;
+    final destination = await destinationFuture;
     await minSplash;
     if (!mounted) return;
 
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) =>
-            hasSession ? const PermissionScreen() : const OnboardingScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => destination),
     );
+  }
+
+  /// Returning users with an already-granted permission skip the
+  /// Onboarding/Login/Permission screens entirely - tracking resumes
+  /// silently and they land straight on the Dashboard, since there's
+  /// nothing left for them to grant or confirm.
+  Future<Widget> _determineDestination() async {
+    final hasSession = await AuthController.instance.tryRestoreSession();
+    if (!hasSession) return const OnboardingScreen();
+
+    final alreadyGranted = await LocationPermissionService().isAlreadyGranted();
+    if (!alreadyGranted) return const PermissionScreen();
+
+    try {
+      await GeofenceManager.instance.start(appNavigatorKey);
+    } catch (_) {
+      // Non-fatal - the app is still fully usable without active
+      // geofencing this session (manual logging still works), same
+      // graceful handling as PermissionScreen's own "Allow" flow.
+    }
+    return const MainNavigation();
   }
 
   @override
@@ -102,7 +126,7 @@ class _SplashScreenState extends State<SplashScreen>
                       if (_checkingSession) ...[
                         const SizedBox(height: 16),
                         Text(
-                          'Signing you in…',
+                          'Getting things ready…',
                           style: KharchaTypography.caption.copyWith(
                             color: KharchaColors.textMuted,
                           ),

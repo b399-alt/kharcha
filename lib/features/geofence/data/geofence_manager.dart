@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geofence_service/geofence_service.dart';
 import 'package:geolocator/geolocator.dart' as geolocator;
+import '../../../core/services/galli_geocoding_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../shared/data/transaction_repository.dart';
 import '../../../shared/models/transaction.dart';
@@ -10,9 +11,10 @@ import '../presentation/widgets/spend_prompt_sheet.dart';
 
 /// Wires geofence_service to a notification-driven Spend Prompt flow.
 ///
-/// No Galli Maps token is configured, so exit events resolve to raw
-/// coordinates instead of a real place name/area (reverse geocoding is
-/// stubbed until a token is available).
+/// Exit events are resolved to a real place name/area via Galli Maps'
+/// reverse-geocoding REST API. If that call fails (offline, timeout, no
+/// data for the coordinates), it falls back to a raw-coordinate label so
+/// the flow never breaks.
 class GeofenceManager {
   GeofenceManager._();
 
@@ -20,6 +22,8 @@ class GeofenceManager {
 
   final _repository = TransactionRepository();
   DateTime? _demoGeofenceEnteredAt;
+  double? _demoGeofenceLat;
+  double? _demoGeofenceLng;
 
   static const _demoGeofenceId = 'demo_geofence';
 
@@ -32,10 +36,14 @@ class GeofenceManager {
     );
 
     GeofenceService.instance.setup(
-      interval: 5000,
+      // Tuned for ~10s worst-case exit-to-notification latency
+      // (interval + statusChangeDelayMs), while still keeping a real
+      // debounce window so ordinary GPS jitter near the boundary doesn't
+      // fire a false EXIT.
+      interval: 3000,
       accuracy: 100,
       loiteringDelayMs: 60000,
-      statusChangeDelayMs: 10000,
+      statusChangeDelayMs: 7000,
       useActivityRecognition: false,
       allowMockLocations: false,
       printDevLog: false,
@@ -48,6 +56,8 @@ class GeofenceManager {
 
     final position = await geolocator.Geolocator.getCurrentPosition();
     _demoGeofenceEnteredAt = DateTime.now();
+    _demoGeofenceLat = position.latitude;
+    _demoGeofenceLng = position.longitude;
 
     final demoGeofence = Geofence(
       id: _demoGeofenceId,
@@ -74,16 +84,36 @@ class GeofenceManager {
     final enteredAt = _demoGeofenceEnteredAt ?? DateTime.now();
     final visitMinutes = DateTime.now().difference(enteredAt).inMinutes;
 
+    // Reverse-geocode the geofence's CENTER (where the visit actually
+    // happened - e.g. the cafe), not the exit event's location (which is
+    // wherever the user has walked to, ~100m+ away, by the time EXIT fires).
+    final visitLat = _demoGeofenceLat ?? location.latitude;
+    final visitLng = _demoGeofenceLng ?? location.longitude;
+
+    final resolved = await GalliGeocodingService.instance.reverseGeocode(
+      lat: visitLat,
+      lng: visitLng,
+    );
+
+    final placeName = resolved?.placeName ??
+        'Location near ${visitLat.toStringAsFixed(4)}, '
+            '${visitLng.toStringAsFixed(4)}';
+    final area = resolved?.area ?? 'Reverse geocoding unavailable right now';
+
     final payload = jsonEncode({
-      'lat': location.latitude,
-      'lng': location.longitude,
+      'lat': visitLat,
+      'lng': visitLng,
       'visitMinutes': visitMinutes,
+      'placeName': placeName,
+      'area': area,
     });
 
     await NotificationService.instance.showSpendPrompt(
       id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
       title: 'How much did you spend here?',
-      body: 'You just left a place Kharcha was watching. Tap to log it.',
+      body: resolved != null
+          ? 'You just left $placeName. Tap to log it.'
+          : 'You just left a place Kharcha was watching. Tap to log it.',
       payload: payload,
     );
   }
@@ -101,8 +131,8 @@ class GeofenceManager {
     final visitMinutes = data['visitMinutes'] as int;
 
     final place = VisitedPlace(
-      placeName: 'Location near ${lat.toStringAsFixed(4)}, ${lng.toStringAsFixed(4)}',
-      area: 'Exact place name needs a Galli Maps token',
+      placeName: data['placeName'] as String,
+      area: data['area'] as String,
       category: 'other',
       exitTime: formatTime12h(DateTime.now()),
       visitMinutes: visitMinutes,

@@ -27,4 +27,16 @@ class LocationPermissionService {
   }
 
   Future<bool> openSettings() => Geolocator.openAppSettings();
+
+  /// A pure read of the current permission state - unlike [checkAndRequest],
+  /// this never triggers the OS permission dialog. Used on Splash to decide
+  /// whether a returning user can skip straight past the Permission screen.
+  Future<bool> isAlreadyGranted() async {
+    final serviceEnabled = await Geolocator.isLocationServiceEnabled();
+    if (!serviceEnabled) return false;
+
+    final permission = await Geolocator.checkPermission();
+    return permission == LocationPermission.always ||
+        permission == LocationPermission.whileInUse;
+  }
 }

@@ -1,6 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+import '../../features/geofence/data/quick_log_handler.dart';
 
 const _endOfDayNotificationId = 9001;
 const _weeklyDigestNotificationId = 9002;
@@ -33,8 +34,20 @@ class NotificationService {
       settings: settings,
       onDidReceiveNotificationResponse: (response) {
         final payload = response.payload;
-        if (payload != null) _onTapped?.call(payload);
+        if (payload == null) return;
+
+        // The "Log amount" inline reply never opens app UI - handle it the
+        // same way whether the app happens to be alive (this path) or was
+        // fully killed (notificationBackgroundResponseHandler below).
+        if (response.actionId == quickLogActionId && response.input != null) {
+          saveQuickLogTransaction(payload, response.input!);
+          return;
+        }
+
+        _onTapped?.call(payload);
       },
+      onDidReceiveBackgroundNotificationResponse:
+          notificationBackgroundResponseHandler,
     );
 
     // Android 13+ requires this as a separate runtime permission request;
@@ -63,6 +76,16 @@ class NotificationService {
           'Notifications asking how much you spent after leaving a place',
       importance: Importance.high,
       priority: Priority.high,
+      // Lets the amount be typed and saved right from the notification
+      // shade - inside or outside the app - instead of always requiring a
+      // full tap into the Spend Prompt sheet.
+      actions: [
+        AndroidNotificationAction(
+          quickLogActionId,
+          'Log amount',
+          inputs: [AndroidNotificationActionInput(label: quickLogInputLabel)],
+        ),
+      ],
     );
     const details = NotificationDetails(android: androidDetails);
 

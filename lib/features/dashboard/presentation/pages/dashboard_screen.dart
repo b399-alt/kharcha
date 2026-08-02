@@ -5,13 +5,11 @@ import 'package:hive_flutter/hive_flutter.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/storage/hive_setup.dart';
-import '../../../geofence/presentation/widgets/spend_prompt_sheet.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
 import '../../../../shared/data/transaction_repository.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
-import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
 import '../../../../shared/widgets/balance_card.dart';
 import '../../../../shared/widgets/budget_alert_banner.dart';
@@ -212,48 +210,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ],
           ],
         ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _simulateGeoExit(context),
-        backgroundColor: KharchaColors.primary,
-        icon: const Icon(FeatherIcons.mapPin, size: 18),
-        label: const Text('Simulate geo-exit'),
-      ),
-    );
-  }
-
-  Future<void> _simulateGeoExit(BuildContext context) async {
-    const place = VisitedPlace(
-      placeName: 'Nanglo Cafe',
-      area: 'Durbar Marg, Kathmandu',
-      category: 'food',
-      exitTime: '5:42 PM',
-      visitMinutes: 18,
-    );
-    final result = await showSpendPromptSheet(context, place: place);
-
-    if (!context.mounted || result == null) return;
-
-    final now = DateTime.now();
-    await _repository.add(
-      Transaction(
-        id: now.millisecondsSinceEpoch.toString(),
-        placeName: place.placeName,
-        area: place.area,
-        category: place.category,
-        amount: result.amount,
-        timeStamp: formatTime12h(now),
-        expenseType: result.expenseType,
-        paymentMethod: result.paymentMethod,
-        clientTag: result.clientTag,
-        date: now,
-      ),
-    );
-
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text('Saved ${formatRs(result.amount)} at Nanglo Cafe'),
       ),
     );
   }
