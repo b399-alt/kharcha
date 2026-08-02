@@ -3,7 +3,11 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
 import '../../shared/models/transaction.dart';
+import '../../shared/utils/format.dart';
+import '../../shared/utils/transaction_stats.dart';
+import 'auth_service.dart';
 import 'auth_token_store.dart';
+import 'notification_service.dart';
 
 class TransactionException implements Exception {
   final String message;
@@ -96,8 +100,10 @@ class TransactionStore extends ChangeNotifier {
 
     final decoded = _decodeOrThrow(response);
     final created = Transaction.fromJson(decoded['transaction'] as Map<String, dynamic>);
+    final before = transactions;
     transactions = [created, ...transactions];
     notifyListeners();
+    await _maybeNotifyBudgetThreshold(before: before, after: transactions);
   }
 
   Future<void> update(Transaction transaction) async {
@@ -115,10 +121,12 @@ class TransactionStore extends ChangeNotifier {
 
     final decoded = _decodeOrThrow(response);
     final updated = Transaction.fromJson(decoded['transaction'] as Map<String, dynamic>);
+    final before = transactions;
     transactions = [
       for (final t in transactions) if (t.id == updated.id) updated else t,
     ];
     notifyListeners();
+    await _maybeNotifyBudgetThreshold(before: before, after: transactions);
   }
 
   Future<void> delete(String id) async {
@@ -148,6 +156,45 @@ class TransactionStore extends ChangeNotifier {
     _decodeOrThrow(response);
     transactions = [];
     notifyListeners();
+  }
+
+  /// Fires a local notification the moment this month's spend crosses the
+  /// user's alert threshold (or 100%, "exceeded") - compares [before] and
+  /// [after] rather than just checking [after] in isolation, so it fires
+  /// once at the crossing instead of on every add/update while already
+  /// over. Best-effort: a notification failure must never surface as if
+  /// the save itself failed, so this never throws.
+  Future<void> _maybeNotifyBudgetThreshold({
+    required List<Transaction> before,
+    required List<Transaction> after,
+  }) async {
+    try {
+      final user = AuthController.instance.currentUser;
+      if (user == null || user.monthlyBudget <= 0) return;
+
+      final now = DateTime.now();
+      final spentBefore = sumAmounts(transactionsInMonth(before, now));
+      final spentAfter = sumAmounts(transactionsInMonth(after, now));
+      final percentBefore = spentBefore / user.monthlyBudget * 100;
+      final percentAfter = spentAfter / user.monthlyBudget * 100;
+      final threshold = user.alertThresholdPercent.toDouble();
+
+      if (percentBefore < 100 && percentAfter >= 100) {
+        await NotificationService.instance.showBudgetAlert(
+          title: 'Budget exceeded',
+          body: "You've spent ${formatRs(spentAfter)} this month - over your "
+              '${formatRs(user.monthlyBudget)} budget.',
+        );
+      } else if (percentBefore < threshold && percentAfter >= threshold) {
+        await NotificationService.instance.showBudgetAlert(
+          title: 'Approaching your budget',
+          body: "You've used ${percentAfter.toStringAsFixed(0)}% of your "
+              'monthly budget (${formatRs(spentAfter)} of ${formatRs(user.monthlyBudget)}).',
+        );
+      }
+    } catch (_) {
+      // Best-effort only - the transaction itself already saved fine.
+    }
   }
 
   Future<String> _requireToken() async {

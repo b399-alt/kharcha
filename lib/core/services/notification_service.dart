@@ -5,6 +5,7 @@ import '../../features/geofence/data/quick_log_handler.dart';
 
 const _endOfDayNotificationId = 9001;
 const _weeklyDigestNotificationId = 9002;
+const _budgetAlertNotificationId = 9003;
 
 class NotificationService {
   NotificationService._();
@@ -95,6 +96,28 @@ class NotificationService {
       body: body,
       notificationDetails: details,
       payload: payload,
+    );
+  }
+
+  /// Immediate (not scheduled) alert fired when a newly logged expense
+  /// pushes this month's spend across the user's alert threshold, or past
+  /// the budget entirely. Reuses one fixed id so a later alert replaces an
+  /// earlier one in the shade rather than stacking duplicates.
+  Future<void> showBudgetAlert({required String title, required String body}) async {
+    await ensureInitialized();
+    const androidDetails = AndroidNotificationDetails(
+      'budget_alert_channel',
+      'Budget Alerts',
+      channelDescription: 'Alerts when your spending crosses your budget threshold',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+
+    await _plugin.show(
+      id: _budgetAlertNotificationId,
+      title: title,
+      body: body,
+      notificationDetails: const NotificationDetails(android: androidDetails),
     );
   }
 

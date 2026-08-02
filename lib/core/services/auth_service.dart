@@ -9,6 +9,7 @@ class AuthUser {
   final String name;
   final String email;
   final double monthlyBudget;
+  final int alertThresholdPercent;
   final String? photoBase64;
   final DateTime createdAt;
 
@@ -17,6 +18,7 @@ class AuthUser {
     required this.name,
     required this.email,
     required this.monthlyBudget,
+    this.alertThresholdPercent = 80,
     this.photoBase64,
     required this.createdAt,
   });
@@ -27,6 +29,7 @@ class AuthUser {
       name: json['name'] as String,
       email: json['email'] as String,
       monthlyBudget: (json['monthlyBudget'] as num?)?.toDouble() ?? 0,
+      alertThresholdPercent: (json['alertThresholdPercent'] as num?)?.toInt() ?? 80,
       photoBase64: json['photoBase64'] as String?,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
@@ -124,6 +127,15 @@ class AuthController extends ChangeNotifier {
   /// throws, rather than optimistically assuming it saved.
   Future<void> updateBudget(double monthlyBudget) {
     return _authorizedRequest('/api/auth/budget', {'monthlyBudget': monthlyBudget});
+  }
+
+  /// Updates the % of monthlyBudget that triggers the "approaching your
+  /// budget" alert (Dashboard banner + push notification).
+  Future<void> updateAlertThreshold(int alertThresholdPercent) {
+    return _authorizedRequest(
+      '/api/auth/alert-threshold',
+      {'alertThresholdPercent': alertThresholdPercent},
+    );
   }
 
   /// Updates the signed-in user's display name.

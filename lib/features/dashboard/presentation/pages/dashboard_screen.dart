@@ -371,7 +371,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           BudgetProgressBar(spent: spent, total: budget),
-          if (percentUsed >= 80) ...[
+          if (percentUsed >= (AuthController.instance.currentUser?.alertThresholdPercent ?? 80)) ...[
             const SizedBox(height: 12),
             BudgetAlertBanner(
               level: percentUsed >= 100

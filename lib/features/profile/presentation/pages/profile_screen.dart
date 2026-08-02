@@ -17,7 +17,7 @@ import '../../../reports/presentation/pages/export_screen.dart';
 import 'edit_profile_screen.dart';
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
-const _alertThresholdOptions = ['70%', '80%', '90%'];
+const _alertThresholdPercents = [70, 80, 90];
 const _defaultTypeOptions = ['Personal', 'Work', 'Official', 'Business'];
 
 class ProfileScreen extends StatefulWidget {
@@ -33,11 +33,28 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _wifiOnlySync = false;
   bool _showTypeToggleOnPrompt = true;
   int _minTimeIndex = 1;
-  int _alertThresholdIndex = 1;
   int _defaultTypeIndex = 0;
+  bool _isSavingAlertThreshold = false;
 
   void _cycle(int current, int length, ValueChanged<int> onChanged) {
     onChanged((current + 1) % length);
+  }
+
+  Future<void> _cycleAlertThreshold() async {
+    final current = AuthController.instance.currentUser?.alertThresholdPercent ?? 80;
+    final currentIndex = _alertThresholdPercents.indexOf(current);
+    final next = _alertThresholdPercents[
+        ((currentIndex < 0 ? 0 : currentIndex) + 1) % _alertThresholdPercents.length];
+
+    setState(() => _isSavingAlertThreshold = true);
+    try {
+      await AuthController.instance.updateAlertThreshold(next);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _isSavingAlertThreshold = false);
+    }
   }
 
   void _showComingSoon(String feature) {
@@ -223,12 +240,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               _valueRow(
                 FeatherIcons.alertTriangle,
                 'Alert threshold',
-                _alertThresholdOptions[_alertThresholdIndex],
-                () => setState(() => _cycle(
-                      _alertThresholdIndex,
-                      _alertThresholdOptions.length,
-                      (v) => _alertThresholdIndex = v,
-                    )),
+                _isSavingAlertThreshold
+                    ? 'Saving…'
+                    : '${AuthController.instance.currentUser?.alertThresholdPercent ?? 80}%',
+                _isSavingAlertThreshold ? () {} : _cycleAlertThreshold,
               ),
             ]),
             _buildSection('EXPENSE TYPES', [

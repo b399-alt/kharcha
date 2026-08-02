@@ -25,6 +25,7 @@ function userPayload(user) {
     name: user.name,
     email: user.email,
     monthlyBudget: user.monthlyBudget,
+    alertThresholdPercent: user.alertThresholdPercent,
     photoBase64: user.photoBase64 ?? null,
     createdAt: user.createdAt.toISOString(),
   };
@@ -96,6 +97,18 @@ router.put('/budget', requireAuth, async (req, res) => {
   }
 
   req.user.monthlyBudget = budget;
+  await req.user.save();
+
+  return res.json({ user: userPayload(req.user) });
+});
+
+router.put('/alert-threshold', requireAuth, async (req, res) => {
+  const percent = Number(req.body?.alertThresholdPercent);
+  if (!Number.isFinite(percent) || percent < 1 || percent > 100) {
+    return res.status(400).json({ error: 'Alert threshold must be between 1 and 100.' });
+  }
+
+  req.user.alertThresholdPercent = percent;
   await req.user.save();
 
   return res.json({ user: userPayload(req.user) });
