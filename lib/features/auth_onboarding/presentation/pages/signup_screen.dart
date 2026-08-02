@@ -12,10 +12,9 @@ import 'budget_onboarding_screen.dart';
 final _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
 // Mirrors the backend's RESPECTED_EMAIL_DOMAINS in server/routes/auth.js.
-// A format-only check (something@something.tld) lets through throwaway
-// domains like "@we.com" that aren't real inboxes - restricting signup to
-// known major providers is a stronger, if imperfect, signal that the
-// address is real and reachable.
+// A format-only check lets through throwaway domains like "@we.com" that
+// aren't real inboxes - restricting signup to known major providers is a
+// stronger, if imperfect, signal that the address is real and reachable.
 const _respectedEmailDomains = {
   'gmail.com',
   'googlemail.com',
@@ -96,139 +95,212 @@ class _SignUpScreenState extends State<SignUpScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: KharchaColors.background,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 8, 24, 16),
-          child: Form(
-            key: _formKey,
+      body: Stack(
+        children: [
+          // Decorative background glow, same treatment as the Login screen.
+          Positioned(
+            top: -100,
+            right: -80,
+            child: _BackgroundGlow(color: KharchaColors.primary),
+          ),
+          Positioned(
+            bottom: -100,
+            left: -80,
+            child: _BackgroundGlow(color: KharchaColors.secondary),
+          ),
+          SafeArea(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  icon: const Icon(
-                    Icons.arrow_back,
-                    color: KharchaColors.textPrimary,
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        onPressed: () => Navigator.of(context).pop(),
+                        icon: const Icon(
+                          Icons.arrow_back,
+                          color: KharchaColors.primary,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 Expanded(
                   child: SingleChildScrollView(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 8),
-                        const Text('Create your account', style: KharchaTypography.titleLarge),
-                        const SizedBox(height: 8),
-                        Text(
-                          'Your expenses stay on this device - this account is just '
-                          'so you can sign in.',
-                          style: KharchaTypography.body.copyWith(
-                            color: KharchaColors.textSecondary,
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 32),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Create your account',
+                            style: KharchaTypography.headlineLgMobile,
                           ),
-                        ),
-                        const SizedBox(height: 24),
-                        Center(
-                          child: AvatarPicker(
-                            photoBase64: _photoBase64,
-                            onChanged: (v) => setState(() => _photoBase64 = v),
+                          const SizedBox(height: 8),
+                          Text(
+                            'Your expenses stay on this device - this account is '
+                            'just so you can sign in.',
+                            style: KharchaTypography.bodyMd.copyWith(
+                              color: KharchaColors.onSurfaceVariant,
+                            ),
                           ),
-                        ),
-                        Center(
-                          child: TextButton(
-                            onPressed: () =>
-                                setState(() => _photoBase64 = null),
-                            child: Text(
-                              _photoBase64 == null
-                                  ? 'Add a photo (optional)'
-                                  : 'Remove photo',
+                          const SizedBox(height: 32),
+                          Center(
+                            child: Column(
+                              children: [
+                                AvatarPicker(
+                                  photoBase64: _photoBase64,
+                                  onChanged: (v) => setState(() => _photoBase64 = v),
+                                  size: 112,
+                                ),
+                                const SizedBox(height: 12),
+                                TextButton(
+                                  onPressed: () => setState(() => _photoBase64 = null),
+                                  child: Text(
+                                    _photoBase64 == null
+                                        ? 'Add a photo (optional)'
+                                        : 'Remove photo',
+                                    style: KharchaTypography.labelSm.copyWith(
+                                      color: KharchaColors.primary,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          AuthTextField(
+                            label: 'Full Name',
+                            placeholder: 'John Doe',
+                            controller: _nameController,
+                            validator: (v) => (v == null || v.trim().isEmpty)
+                                ? 'Enter your name.'
+                                : null,
+                          ),
+                          const SizedBox(height: 20),
+                          AuthTextField(
+                            label: 'Email Address',
+                            placeholder: 'name@example.com',
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
+                            validator: (v) {
+                              final email = v?.trim() ?? '';
+                              if (email.isEmpty) return 'Enter your email.';
+                              if (!_emailPattern.hasMatch(email)) {
+                                return 'Enter a valid email address.';
+                              }
+                              if (!_isRespectedEmailDomain(email)) {
+                                return 'Use a Gmail, Yahoo, Outlook/Hotmail, iCloud, or '
+                                    'other major email provider.';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 20),
+                          AuthTextField(
+                            label: 'Password',
+                            placeholder: '••••••••',
+                            controller: _passwordController,
+                            obscureText: true,
+                            validator: (v) {
+                              final password = v ?? '';
+                              if (password.isEmpty) return 'Enter a password.';
+                              if (password.length < 6) {
+                                return 'Password must be at least 6 characters.';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 32),
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: _isSubmitting ? null : _submit,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: KharchaColors.primaryContainer,
+                                foregroundColor: KharchaColors.onPrimaryContainer,
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                elevation: 0,
+                              ),
+                              child: _isSubmitting
+                                  ? const SizedBox(
+                                      width: 20,
+                                      height: 20,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: KharchaColors.onPrimaryContainer,
+                                      ),
+                                    )
+                                  : const Text('Sign Up'),
+                            ),
+                          ),
+                          if (_isSubmitting) ...[
+                            const SizedBox(height: 12),
+                            Text(
+                              'The server may take up to a minute to wake up if it has '
+                              "been idle - hang tight, it's still working.",
+                              textAlign: TextAlign.center,
                               style: KharchaTypography.caption.copyWith(
-                                color: KharchaColors.primary,
+                                color: KharchaColors.textMuted,
                               ),
                             ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        AuthTextField(
-                          label: 'Name',
-                          controller: _nameController,
-                          validator: (v) => (v == null || v.trim().isEmpty)
-                              ? 'Enter your name.'
-                              : null,
-                        ),
-                        const SizedBox(height: 16),
-                        AuthTextField(
-                          label: 'Email',
-                          controller: _emailController,
-                          keyboardType: TextInputType.emailAddress,
-                          validator: (v) {
-                            final email = v?.trim() ?? '';
-                            if (email.isEmpty) return 'Enter your email.';
-                            if (!_emailPattern.hasMatch(email)) {
-                              return 'Enter a valid email address.';
-                            }
-                            if (!_isRespectedEmailDomain(email)) {
-                              return 'Use a Gmail, Yahoo, Outlook/Hotmail, iCloud, or '
-                                  'other major email provider.';
-                            }
-                            return null;
-                          },
-                        ),
-                        const SizedBox(height: 16),
-                        AuthTextField(
-                          label: 'Password',
-                          controller: _passwordController,
-                          obscureText: true,
-                          validator: (v) {
-                            final password = v ?? '';
-                            if (password.isEmpty) return 'Enter a password.';
-                            if (password.length < 6) {
-                              return 'Password must be at least 6 characters.';
-                            }
-                            return null;
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                          ],
+                          const SizedBox(height: 24),
+                          Center(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Text(
+                                  'Already have an account?',
+                                  style: KharchaTypography.bodyMd.copyWith(
+                                    color: KharchaColors.onSurfaceVariant,
+                                  ),
+                                ),
+                                TextButton(
+                                  onPressed:
+                                      _isSubmitting ? null : () => Navigator.of(context).pop(),
+                                  child: Text(
+                                    'Log in',
+                                    style: KharchaTypography.bodyMd.copyWith(
+                                      color: KharchaColors.primary,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
-                          )
-                        : const Text('Sign Up'),
-                  ),
-                ),
-                if (_isSubmitting) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'The server may take up to a minute to wake up if it has '
-                    "been idle - hang tight, it's still working.",
-                    textAlign: TextAlign.center,
-                    style: KharchaTypography.caption.copyWith(
-                      color: KharchaColors.textMuted,
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                ],
-                Center(
-                  child: TextButton(
-                    onPressed: _isSubmitting ? null : () => Navigator.of(context).pop(),
-                    child: const Text('Already have an account? Log in'),
                   ),
                 ),
               ],
             ),
           ),
-        ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BackgroundGlow extends StatelessWidget {
+  final Color color;
+
+  const _BackgroundGlow({required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 300,
+      height: 300,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: color.withValues(alpha: 0.06),
       ),
     );
   }

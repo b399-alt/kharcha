@@ -14,7 +14,6 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-// Mirrors the backend's EMAIL_PATTERN in server/routes/auth.js.
 final _emailPattern = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
 class _LoginScreenState extends State<LoginScreen> {
@@ -38,6 +37,7 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isSubmitting = true);
     try {
       await AuthController.instance.logIn(email: email, password: password);
+      // Wait for the store to load before moving on
       await TransactionStore.instance.loadForCurrentUser();
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
@@ -46,7 +46,21 @@ class _LoginScreenState extends State<LoginScreen> {
     } on AuthException catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: KharchaColors.error,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('An unexpected error occurred.'),
+          backgroundColor: KharchaColors.error,
+        ),
+      );
     }
   }
 
@@ -60,90 +74,222 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: KharchaColors.background,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 32, 24, 16),
-          child: Form(
-            key: _formKey,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Welcome back', style: KharchaTypography.titleLarge),
-                const SizedBox(height: 8),
-                Text(
-                  'Log in to pick up right where you left off.',
-                  style: KharchaTypography.body.copyWith(
-                    color: KharchaColors.textSecondary,
-                  ),
+      body: Stack(
+        children: [
+          // Background Gradient Elements
+          Positioned.fill(
+            child: Container(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomLeft,
+                  end: Alignment.topRight,
+                  colors: [
+                    KharchaColors.surfaceContainerLowest,
+                    KharchaColors.background,
+                    KharchaColors.surfaceContainerLow,
+                  ],
                 ),
-                const SizedBox(height: 32),
-                AuthTextField(
-                  label: 'Email',
-                  controller: _emailController,
-                  keyboardType: TextInputType.emailAddress,
-                  validator: (v) {
-                    final email = v?.trim() ?? '';
-                    if (email.isEmpty) return 'Enter your email.';
-                    if (!_emailPattern.hasMatch(email)) {
-                      return 'Enter a valid email address.';
-                    }
-                    return null;
-                  },
+              ),
+            ),
+          ),
+          Positioned(
+            top: -100,
+            right: -50,
+            child: Container(
+              width: 300,
+              height: 300,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: KharchaColors.primary.withOpacity(0.1),
+              ),
+              child: BackdropFilter(
+                filter: ColorFilter.mode(
+                  KharchaColors.primary.withOpacity(0.1),
+                  BlendMode.srcOver,
                 ),
-                const SizedBox(height: 16),
-                AuthTextField(
-                  label: 'Password',
-                  controller: _passwordController,
-                  obscureText: true,
-                  validator: (v) =>
-                      (v == null || v.isEmpty) ? 'Enter your password.' : null,
-                ),
-                const SizedBox(height: 24),
-                SizedBox(
-                  width: double.infinity,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _submit,
-                    child: _isSubmitting
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Text('Log In'),
-                  ),
-                ),
-                if (_isSubmitting) ...[
-                  const SizedBox(height: 12),
-                  Text(
-                    'The server may take up to a minute to wake up if it has '
-                    "been idle - hang tight, it's still working.",
-                    textAlign: TextAlign.center,
-                    style: KharchaTypography.caption.copyWith(
-                      color: KharchaColors.textMuted,
+                child: Container(),
+              ),
+            ),
+          ),
+          // Main Content
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
+              child: Column(
+                children: [
+                  // Header
+                  const SizedBox(height: 20),
+                  Container(
+                    width: 64,
+                    height: 64,
+                    decoration: BoxDecoration(
+                      color: KharchaColors.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: Colors.white.withOpacity(0.05)),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withOpacity(0.3),
+                          blurRadius: 20,
+                          offset: const Offset(0, 10),
+                        )
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.account_balance_wallet,
+                      color: KharchaColors.primary,
+                      size: 36,
                     ),
                   ),
-                ],
-                const SizedBox(height: 16),
-                Center(
-                  child: TextButton(
-                    onPressed: _isSubmitting ? null : _goToSignUp,
-                    child: Text(
-                      "Don't have an account? Sign up",
-                      style: KharchaTypography.body.copyWith(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: KharchaColors.primary,
+                  const SizedBox(height: 24),
+                  const Text(
+                    'Welcome back',
+                    style: KharchaTypography.headlineLgMobile,
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Sign in to manage your digital wealth.',
+                    style: KharchaTypography.bodyMd.copyWith(
+                      color: KharchaColors.onSurfaceVariant,
+                    ),
+                    textAlign: TextAlign.center,
+                  ),
+                  const SizedBox(height: 40),
+                  // Form Container (Glass Panel)
+                  Container(
+                    padding: const EdgeInsets.all(32),
+                    decoration: BoxDecoration(
+                      color: KharchaColors.glassBackground,
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(color: KharchaColors.glassBorder),
+                    ),
+                    child: Form(
+                      key: _formKey,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          AuthTextField(
+                            label: 'Email',
+                            placeholder: 'name@financeflow.com',
+                            prefixIcon: Icons.mail_outline,
+                            controller: _emailController,
+                            keyboardType: TextInputType.emailAddress,
+                            validator: (v) {
+                              final email = v?.trim() ?? '';
+                              if (email.isEmpty) return 'Enter your email.';
+                              if (!_emailPattern.hasMatch(email)) {
+                                return 'Enter a valid email address.';
+                              }
+                              return null;
+                            },
+                          ),
+                          const SizedBox(height: 20),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Padding(
+                                padding: EdgeInsets.only(left: 4.0),
+                                child: Text(
+                                  'PASSWORD',
+                                  style: KharchaTypography.labelSm,
+                                ),
+                              ),
+                              GestureDetector(
+                                onTap: () {}, // Forgot password logic
+                                child: Text(
+                                  'Forgot?',
+                                  style: KharchaTypography.labelSm.copyWith(
+                                    color: KharchaColors.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          AuthTextField(
+                            label: '', // Label handled above for custom row
+                            placeholder: '••••••••',
+                            prefixIcon: Icons.lock_outline,
+                            controller: _passwordController,
+                            obscureText: true,
+                            validator: (v) => (v == null || v.isEmpty)
+                                ? 'Enter your password.'
+                                : null,
+                          ),
+                          const SizedBox(height: 32),
+                          // Log In Button
+                          SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: _isSubmitting ? null : _submit,
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: KharchaColors.primaryContainer,
+                                foregroundColor: KharchaColors.onPrimaryContainer,
+                                padding: const EdgeInsets.symmetric(vertical: 16),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                elevation: 0,
+                              ).copyWith(
+                                overlayColor: WidgetStateProperty.all(
+                                  Colors.white.withOpacity(0.1),
+                                ),
+                              ),
+                              child: _isSubmitting
+                                  ? const SizedBox(
+                                      width: 24,
+                                      height: 24,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        color: KharchaColors.onPrimaryContainer,
+                                      ),
+                                    )
+                                  : Row(
+                                      mainAxisAlignment: MainAxisAlignment.center,
+                                      children: const [
+                                        Text(
+                                          'Log In',
+                                          style: KharchaTypography.headlineMd,
+                                        ),
+                                        SizedBox(width: 8),
+                                        Icon(Icons.arrow_forward, size: 20),
+                                      ],
+                                    ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 32),
+                  // Footer Link
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        "Don't have an account?",
+                        style: KharchaTypography.bodyMd.copyWith(
+                          color: KharchaColors.onSurfaceVariant,
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: _goToSignUp,
+                        child: Text(
+                          'Sign up',
+                          style: KharchaTypography.bodyMd.copyWith(
+                            color: KharchaColors.primary,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                ],
+              ),
             ),
           ),
-        ),
+        ],
       ),
     );
   }

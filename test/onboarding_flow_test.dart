@@ -52,14 +52,21 @@ void main() {
       expect(find.text('Welcome back'), findsOneWidget);
       expect(find.text('Log In'), findsOneWidget);
 
-      // Login -> Sign Up and back, without submitting either form.
-      await tester.tap(find.text("Don't have an account? Sign up"));
+      // Login -> Sign Up and back, without submitting either form. The
+      // redesigned login screen is a scrollable form that can push the
+      // footer link below the fold on a short test viewport, so ensure
+      // it's actually in view before tapping.
+      await tester.ensureVisible(find.text('Sign up'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sign up'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Create your account'), findsOneWidget);
       expect(find.text('Sign Up'), findsOneWidget);
 
-      await tester.tap(find.text('Already have an account? Log in'));
+      await tester.ensureVisible(find.text('Log in'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Log in'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Welcome back'), findsOneWidget);
