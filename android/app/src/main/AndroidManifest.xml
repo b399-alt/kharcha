@@ -9,6 +9,11 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Without this, Android's Doze/App Standby battery optimization can
+         suspend the background location polling for long stretches while
+         the screen is off, delaying geofence-exit detection by an hour or
+         more instead of the intended ~10 seconds. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
     <application
         android:label="Kharcha"

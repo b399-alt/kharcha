@@ -84,6 +84,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Future<void> _deleteTransaction(Transaction t) async {
+    // Immediate feedback that the tap registered - without this, a slow
+    // request (e.g. the free-tier backend waking from idle sleep) looks
+    // identical to the app having frozen, with nothing on screen for
+    // however long the network call takes.
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Deleting…')),
+    );
     try {
       await TransactionStore.instance.delete(t.id);
     } on TransactionException catch (e) {

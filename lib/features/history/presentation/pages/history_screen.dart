@@ -82,6 +82,13 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _deleteEntry(HistoryEntry entry) async {
+    // Immediate feedback that the tap registered - without this, a slow
+    // request (e.g. the free-tier backend waking from idle sleep) looks
+    // identical to the app having frozen, with nothing on screen for
+    // however long the network call takes.
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Deleting…')),
+    );
     try {
       await TransactionStore.instance.delete(entry.transaction.id);
     } on TransactionException catch (e) {

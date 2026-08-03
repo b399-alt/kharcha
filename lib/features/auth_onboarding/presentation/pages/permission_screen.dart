@@ -85,6 +85,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
 
     switch (result) {
       case LocationPermissionResult.granted:
+        await _locationPermissionService.requestIgnoreBatteryOptimizations();
         try {
           await GeofenceManager.instance.start(appNavigatorKey);
         } catch (e) {

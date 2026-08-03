@@ -96,7 +96,11 @@ class TransactionStore extends ChangeNotifier {
           },
           body: jsonEncode(transaction.toJson()),
         )
-        .timeout(const Duration(seconds: 30)));
+        // Matches the ~60s cold-start allowance used everywhere else this
+        // hits the free-tier Render backend (see AuthController) - a
+        // shorter timeout would abandon the request right as a sleeping
+        // server finally wakes up and responds.
+        .timeout(const Duration(seconds: 60)));
 
     final decoded = _decodeOrThrow(response);
     final created = Transaction.fromJson(decoded['transaction'] as Map<String, dynamic>);
@@ -117,7 +121,11 @@ class TransactionStore extends ChangeNotifier {
           },
           body: jsonEncode(transaction.toJson()),
         )
-        .timeout(const Duration(seconds: 30)));
+        // Matches the ~60s cold-start allowance used everywhere else this
+        // hits the free-tier Render backend (see AuthController) - a
+        // shorter timeout would abandon the request right as a sleeping
+        // server finally wakes up and responds.
+        .timeout(const Duration(seconds: 60)));
 
     final decoded = _decodeOrThrow(response);
     final updated = Transaction.fromJson(decoded['transaction'] as Map<String, dynamic>);
@@ -136,7 +144,11 @@ class TransactionStore extends ChangeNotifier {
           Uri.parse('${ApiConfig.baseUrl}/api/transactions/$id'),
           headers: {'Authorization': 'Bearer $token'},
         )
-        .timeout(const Duration(seconds: 30)));
+        // Matches the ~60s cold-start allowance used everywhere else this
+        // hits the free-tier Render backend (see AuthController) - a
+        // shorter timeout would abandon the request right as a sleeping
+        // server finally wakes up and responds.
+        .timeout(const Duration(seconds: 60)));
 
     _decodeOrThrow(response);
     transactions = transactions.where((t) => t.id != id).toList();
@@ -151,7 +163,11 @@ class TransactionStore extends ChangeNotifier {
           Uri.parse('${ApiConfig.baseUrl}/api/transactions'),
           headers: {'Authorization': 'Bearer $token'},
         )
-        .timeout(const Duration(seconds: 30)));
+        // Matches the ~60s cold-start allowance used everywhere else this
+        // hits the free-tier Render backend (see AuthController) - a
+        // shorter timeout would abandon the request right as a sleeping
+        // server finally wakes up and responds.
+        .timeout(const Duration(seconds: 60)));
 
     _decodeOrThrow(response);
     transactions = [];

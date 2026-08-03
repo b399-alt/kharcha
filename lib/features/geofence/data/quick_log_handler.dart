@@ -79,7 +79,11 @@ Future<void> saveQuickLogTransaction(String payload, String amountText) async {
           },
           body: body,
         )
-        .timeout(const Duration(seconds: 30));
+        // The free-tier Render backend can take up to ~60s to wake from
+        // idle sleep - a shorter timeout here would abandon the request
+        // right as the server is finally responding, same reasoning as
+        // AuthController's network calls.
+        .timeout(const Duration(seconds: 60));
   } catch (_) {
     // Offline/unreachable - nothing more to do from a background isolate
     // with no visible UI to retry from.

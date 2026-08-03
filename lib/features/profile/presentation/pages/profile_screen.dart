@@ -119,6 +119,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (confirmed != true || !mounted) return;
 
+    // Immediate feedback that the tap registered - without this, a slow
+    // request (e.g. the free-tier backend waking from idle sleep) looks
+    // identical to the app having frozen, with nothing on screen for
+    // however long the network call takes.
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Deleting all data…')),
+    );
+
     try {
       await TransactionStore.instance.deleteAll();
     } on TransactionException catch (e) {

@@ -9,7 +9,21 @@ import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
 import '../presentation/widgets/spend_prompt_sheet.dart';
 
-/// Wires geofence_service to a notification-driven Spend Prompt flow.
+/// Wires geofence_service to a notification-driven Spend Prompt flow,
+/// detecting every place the user stops at - not just one fixed point.
+///
+/// geofence_service can only report ENTER/EXIT for geofences you've
+/// already registered; it has no primitive for "the user just arrived
+/// somewhere new". So instead of registering one static geofence up
+/// front, this watches the raw location stream itself: once the user has
+/// stayed within [_dwellRadiusMeters] of a point for [_dwellThreshold],
+/// that's treated as a real visit (not just passing through, e.g. stopped
+/// at a crosswalk), and a geofence is registered there dynamically. When
+/// the user leaves it, the existing EXIT-driven Spend Prompt flow fires,
+/// the geofence is torn down, and the state machine resets to watch for
+/// the next stop - so a trip to two different cafes each get their own
+/// prompt, instead of only ever detecting whichever point tracking
+/// happened to start at.
 ///
 /// Exit events are resolved to a real place name/area via OpenStreetMap's
 /// Nominatim reverse-geocoding API - it returns the actual tagged
@@ -22,11 +36,12 @@ class GeofenceManager {
 
   static final instance = GeofenceManager._();
 
-  DateTime? _demoGeofenceEnteredAt;
-  double? _demoGeofenceLat;
-  double? _demoGeofenceLng;
+  static const _dwellRadiusMeters = 60.0;
+  static const _dwellThreshold = Duration(minutes: 3);
+  static const _exitRadiusMeters = 100.0;
 
-  static const _demoGeofenceId = 'demo_geofence';
+  _PendingStop? _candidate;
+  _ActiveVisit? _activeVisit;
 
   Future<void> start(GlobalKey<NavigatorState> navigatorKey) async {
     await NotificationService.instance.init(
@@ -54,24 +69,70 @@ class GeofenceManager {
     GeofenceService.instance.addGeofenceStatusChangeListener(
       _onGeofenceStatusChanged,
     );
+    GeofenceService.instance.addLocationChangeListener(_onLocationChanged);
 
-    final position = await geolocator.Geolocator.getCurrentPosition();
-    _demoGeofenceEnteredAt = DateTime.now();
-    _demoGeofenceLat = position.latitude;
-    _demoGeofenceLng = position.longitude;
-
-    final demoGeofence = Geofence(
-      id: _demoGeofenceId,
-      latitude: position.latitude,
-      longitude: position.longitude,
-      radius: [GeofenceRadius(id: 'radius_100m', length: 100)],
-    );
-
-    await GeofenceService.instance.start([demoGeofence]);
+    // Starts with no geofences registered - the location listener above
+    // registers one dynamically once it recognizes a real stop.
+    await GeofenceService.instance.start();
   }
 
   Future<void> stop() async {
     await GeofenceService.instance.stop();
+    _candidate = null;
+    _activeVisit = null;
+  }
+
+  /// Runs on every raw location update, independent of any registered
+  /// geofence. Only tracks candidate stops while there's no confirmed
+  /// visit in progress - once one is confirmed, the registered geofence's
+  /// own EXIT event (below) takes over.
+  void _onLocationChanged(Location location) {
+    if (_activeVisit != null) return;
+
+    final candidate = _candidate;
+    if (candidate == null) {
+      _candidate = _PendingStop(location.latitude, location.longitude, DateTime.now());
+      return;
+    }
+
+    final distance = geolocator.Geolocator.distanceBetween(
+      candidate.lat,
+      candidate.lng,
+      location.latitude,
+      location.longitude,
+    );
+
+    if (distance > _dwellRadiusMeters) {
+      // Moved on before dwelling long enough here - just passing through
+      // (e.g. walking, a traffic light). Start tracking a fresh candidate
+      // from this new point instead.
+      _candidate = _PendingStop(location.latitude, location.longitude, DateTime.now());
+      return;
+    }
+
+    if (DateTime.now().difference(candidate.since) < _dwellThreshold) {
+      return; // Still within the radius, but hasn't dwelled long enough yet.
+    }
+
+    // Confirmed: stayed within ~60m for 3+ minutes - treat this as a real
+    // visit and start watching for the user to leave it.
+    final geofenceId = 'visit_${DateTime.now().millisecondsSinceEpoch}';
+    _activeVisit = _ActiveVisit(
+      geofenceId: geofenceId,
+      lat: candidate.lat,
+      lng: candidate.lng,
+      enteredAt: candidate.since,
+    );
+    _candidate = null;
+
+    GeofenceService.instance.addGeofence(
+      Geofence(
+        id: geofenceId,
+        latitude: candidate.lat,
+        longitude: candidate.lng,
+        radius: [GeofenceRadius(id: 'radius_100m', length: _exitRadiusMeters)],
+      ),
+    );
   }
 
   Future<void> _onGeofenceStatusChanged(
@@ -82,28 +143,36 @@ class GeofenceManager {
   ) async {
     if (status != GeofenceStatus.EXIT) return;
 
-    final enteredAt = _demoGeofenceEnteredAt ?? DateTime.now();
-    final visitMinutes = DateTime.now().difference(enteredAt).inMinutes;
+    final visit = _activeVisit;
+    // Guards against a stale/duplicate event for a visit that's already
+    // been torn down.
+    if (visit == null || visit.geofenceId != geofence.id) return;
 
-    // Reverse-geocode the geofence's CENTER (where the visit actually
-    // happened - e.g. the cafe), not the exit event's location (which is
-    // wherever the user has walked to, ~100m+ away, by the time EXIT fires).
-    final visitLat = _demoGeofenceLat ?? location.latitude;
-    final visitLng = _demoGeofenceLng ?? location.longitude;
+    // Tear this visit down and go back to watching for the next stop
+    // regardless of what happens below (reverse geocoding, saving, etc.)
+    // - a failure in any of that must never leave the app stuck only
+    // ever detecting this one place.
+    _activeVisit = null;
+    GeofenceService.instance.removeGeofenceById(geofence.id);
 
+    final visitMinutes = DateTime.now().difference(visit.enteredAt).inMinutes;
+
+    // Reverse-geocode where the visit actually happened (the confirmed
+    // stop's center), not the exit event's location (which is wherever
+    // the user has walked to, ~100m+ away, by the time EXIT fires).
     final resolved = await OsmGeocodingService.instance.reverseGeocode(
-      lat: visitLat,
-      lng: visitLng,
+      lat: visit.lat,
+      lng: visit.lng,
     );
 
     final placeName = resolved?.placeName ??
-        'Location near ${visitLat.toStringAsFixed(4)}, '
-            '${visitLng.toStringAsFixed(4)}';
+        'Location near ${visit.lat.toStringAsFixed(4)}, '
+            '${visit.lng.toStringAsFixed(4)}';
     final area = resolved?.area ?? 'Reverse geocoding unavailable right now';
 
     final payload = jsonEncode({
-      'lat': visitLat,
-      'lng': visitLng,
+      'lat': visit.lat,
+      'lng': visit.lng,
       'visitMinutes': visitMinutes,
       'placeName': placeName,
       'area': area,
@@ -173,4 +242,30 @@ class GeofenceManager {
       debugPrint('Failed to save geofence expense: ${e.message}');
     }
   }
+}
+
+/// A candidate stop the user hasn't dwelled at long enough yet to confirm
+/// as a real visit.
+class _PendingStop {
+  final double lat;
+  final double lng;
+  final DateTime since;
+
+  _PendingStop(this.lat, this.lng, this.since);
+}
+
+/// A confirmed visit with a geofence currently registered, waiting for the
+/// user to leave it.
+class _ActiveVisit {
+  final String geofenceId;
+  final double lat;
+  final double lng;
+  final DateTime enteredAt;
+
+  _ActiveVisit({
+    required this.geofenceId,
+    required this.lat,
+    required this.lng,
+    required this.enteredAt,
+  });
 }

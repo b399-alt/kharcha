@@ -77,8 +77,14 @@ class _SplashScreenState extends State<SplashScreen>
 
     await TransactionStore.instance.loadForCurrentUser();
 
-    final alreadyGranted = await LocationPermissionService().isAlreadyGranted();
+    final locationPermissionService = LocationPermissionService();
+    final alreadyGranted = await locationPermissionService.isAlreadyGranted();
     if (!alreadyGranted) return const PermissionScreen();
+
+    // Covers existing installs that granted location access before this
+    // request existed - it only ever prompts once (Android remembers the
+    // choice), so this is a no-op for anyone who's already answered it.
+    await locationPermissionService.requestIgnoreBatteryOptimizations();
 
     try {
       await GeofenceManager.instance.start(appNavigatorKey);

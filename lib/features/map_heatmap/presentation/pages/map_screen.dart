@@ -63,6 +63,7 @@ class _MapScreenState extends State<MapScreen> {
   final _mapController = MapController();
   LatLng? _liveLocation;
   bool _locatingFailed = false;
+  bool _isRecentering = false;
 
   @override
   void initState() {
@@ -89,7 +90,10 @@ class _MapScreenState extends State<MapScreen> {
       if (!mounted) return;
 
       final point = LatLng(position.latitude, position.longitude);
-      setState(() => _liveLocation = point);
+      setState(() {
+        _liveLocation = point;
+        _locatingFailed = false;
+      });
       // Only recenter if the map is already attached - if this resolves
       // before the first frame (unlikely given a real GPS fix takes a
       // moment) the initialCenter in MapOptions already covers it.
@@ -103,6 +107,30 @@ class _MapScreenState extends State<MapScreen> {
       // map still works, just centered on spend history / Kathmandu
       // instead of the user's live position.
       if (mounted) setState(() => _locatingFailed = true);
+    }
+  }
+
+  /// Backs the "locate me" button: if a live fix is already known, just
+  /// recenters the map on it directly (instant); otherwise re-attempts a
+  /// fresh GPS read - covers the case where location was unavailable when
+  /// the screen first opened (services/permission off) but has since
+  /// become available.
+  Future<void> _recenterOnMyLocation() async {
+    final known = _liveLocation;
+    if (known != null) {
+      _mapController.move(known, 16);
+      return;
+    }
+
+    setState(() => _isRecentering = true);
+    await _loadLiveLocation();
+    if (!mounted) return;
+    setState(() => _isRecentering = false);
+
+    if (_liveLocation == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text("Couldn't get your current location.")),
+      );
     }
   }
 
@@ -274,6 +302,40 @@ class _MapScreenState extends State<MapScreen> {
                   ],
                 ),
               ],
+            ),
+            Positioned(
+              right: 12,
+              bottom: 12,
+              child: GestureDetector(
+                onTap: _isRecentering ? null : _recenterOnMyLocation,
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: KharchaColors.surface,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.3),
+                        blurRadius: 6,
+                      ),
+                    ],
+                  ),
+                  child: _isRecentering
+                      ? const Padding(
+                          padding: EdgeInsets.all(11),
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: KharchaColors.primary,
+                          ),
+                        )
+                      : const Icon(
+                          FeatherIcons.crosshair,
+                          size: 18,
+                          color: KharchaColors.primary,
+                        ),
+                ),
+              ),
             ),
             if (_locatingFailed)
               Positioned(
