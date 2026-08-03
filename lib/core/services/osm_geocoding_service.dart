@@ -57,23 +57,29 @@ class OsmGeocodingService {
 
       final address = data['address'] as Map<String, dynamic>? ?? {};
 
-      // `name` is the actual tagged point-of-interest (a shop, cafe,
-      // market, etc.) when Nominatim has one at this exact coordinate -
-      // that's what makes this "Himalayan Java" instead of just "Thamel".
-      // Fall back to the road, then the raw display_name, if there's no
-      // POI tagged here.
-      final name = (data['name'] as String?)?.trim() ?? '';
-      final road = (address['road'] as String?)?.trim() ?? '';
-      final displayName = (data['display_name'] as String?)?.trim() ?? '';
-      final firstDisplaySegment = displayName.isEmpty
-          ? ''
-          : displayName.split(',').first.trim();
+      // `name` is only a real point-of-interest (a shop, cafe, market,
+      // etc.) when Nominatim's top-level `category` is an actual POI tag
+      // (shop/amenity/tourism/...). When there's no POI at this exact
+      // coordinate, Nominatim instead matches the nearest neighbourhood,
+      // road, or admin boundary and puts THAT feature's name in `name` -
+      // e.g. `category: "highway"` with `name` empty, or worse,
+      // `category: "place"` with `name` being a neighbourhood like
+      // "Sano Thimi". Trusting `name` unconditionally is what made
+      // neighbourhood names show up disguised as business names before.
+      const nonPoiCategories = {
+        'place', 'boundary', 'highway', 'landuse', 'natural', 'waterway', 'railway',
+      };
+      final category = (data['category'] as String?)?.trim() ?? '';
+      final rawName = (data['name'] as String?)?.trim() ?? '';
+      final isRealPoi = rawName.isNotEmpty && !nonPoiCategories.contains(category);
 
-      final placeName = [
-        name,
-        road,
-        firstDisplaySegment,
-      ].firstWhere((v) => v.isNotEmpty, orElse: () => '');
+      final road = (address['road'] as String?)?.trim() ?? '';
+
+      // Falls back to the street name (still meaningfully more specific
+      // than the neighbourhood) if there's no tagged business here: never
+      // falls back to a raw display_name segment, since that's exactly
+      // the neighbourhood/admin-boundary name this is trying to avoid.
+      final placeName = isRealPoi ? rawName : road;
       if (placeName.isEmpty) return null;
 
       final neighbourhood = (address['neighbourhood'] as String?)?.trim() ?? '';
