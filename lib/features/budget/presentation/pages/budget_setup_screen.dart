@@ -4,6 +4,7 @@ import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/notification_service.dart';
+import '../../../geofence/data/geofence_manager.dart';
 
 /// Returns true if the budget was actually changed, so Profile knows to
 /// refresh its "Set monthly budget" row with the new value.
@@ -15,6 +16,7 @@ Future<bool> showBudgetSetupScreen(BuildContext context) async {
 }
 
 const _minTimeOptions = ['2 min', '5 min', '10 min'];
+const _minTimeMinutes = [2, 5, 10];
 
 class BudgetSetupScreen extends StatefulWidget {
   const BudgetSetupScreen({super.key});
@@ -30,10 +32,12 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
         : AuthController.instance.currentUser!.monthlyBudget.toStringAsFixed(0),
   );
 
-  bool _alertWhenExceeded = true;
+  late bool _alertWhenExceeded = AuthController.instance.currentUser?.alertWhenExceeded ?? true;
   bool _weeklyDigest = false;
   bool _endOfDaySummary = false;
-  int _minTimeIndex = 1;
+  late int _minTimeIndex = _minTimeMinutes.indexOf(
+    AuthController.instance.currentUser?.minDwellMinutes ?? 5,
+  ).clamp(0, _minTimeMinutes.length - 1);
   bool _isSaving = false;
 
   @override
@@ -61,15 +65,25 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
       return;
     }
 
+    final minDwellMinutes = _minTimeMinutes[_minTimeIndex];
+
     setState(() => _isSaving = true);
     try {
-      await AuthController.instance.updateBudget(budget);
+      await AuthController.instance.updateBudget(
+        budget,
+        alertWhenExceeded: _alertWhenExceeded,
+        minDwellMinutes: minDwellMinutes,
+      );
     } on AuthException catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
       return;
     }
+
+    // Takes effect immediately rather than waiting for the next app
+    // restart/session-resume to pick up the new saved value.
+    GeofenceManager.instance.setDwellMinutes(minDwellMinutes);
 
     if (!mounted) return;
     setState(() => _isSaving = false);

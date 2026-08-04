@@ -6,9 +6,17 @@ const userSchema = new mongoose.Schema({
   passwordHash: { type: String, required: true },
   monthlyBudget: { type: Number, default: 0, min: 0 },
   // What % of monthlyBudget triggers the "approaching your budget" alert
-  // (Dashboard banner + push notification) - 100% ("exceeded") always
-  // alerts separately regardless of this.
+  // (Dashboard banner + push notification) - 100% ("exceeded") alerts
+  // separately, gated by alertWhenExceeded below instead of this.
   alertThresholdPercent: { type: Number, default: 80, min: 1, max: 100 },
+  // Whether the separate "budget exceeded" (100%) push notification fires
+  // at all - independent of alertThresholdPercent, which only controls
+  // the earlier "approaching your budget" warning.
+  alertWhenExceeded: { type: Boolean, default: true },
+  // Minutes a geofence exit must be dwelled at before GeofenceManager
+  // treats it as a real visit worth prompting for (vs. just passing
+  // through) - see GeofenceManager's dwell-detection.
+  minDwellMinutes: { type: Number, default: 5, enum: [2, 5, 10] },
   // A small, client-compressed image encoded as a data URI - no separate
   // file storage/CDN set up for this app, so it just lives on the user
   // document. Capped server-side (see PUT /photo) to keep documents small.

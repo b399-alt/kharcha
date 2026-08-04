@@ -57,6 +57,8 @@ function userPayload(user) {
     email: user.email,
     monthlyBudget: user.monthlyBudget,
     alertThresholdPercent: user.alertThresholdPercent,
+    alertWhenExceeded: user.alertWhenExceeded,
+    minDwellMinutes: user.minDwellMinutes,
     photoBase64: user.photoBase64 ?? null,
     createdAt: user.createdAt.toISOString(),
   };
@@ -133,7 +135,21 @@ router.put('/budget', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Monthly budget must be a positive number.' });
   }
 
+  // Budget Setup's single Save button also covers these two tracking
+  // preferences that live on the same screen - both optional so other
+  // callers of this endpoint (e.g. onboarding) can keep sending just the
+  // budget.
+  const { alertWhenExceeded, minDwellMinutes } = req.body ?? {};
+  if (alertWhenExceeded !== undefined && typeof alertWhenExceeded !== 'boolean') {
+    return res.status(400).json({ error: 'alertWhenExceeded must be a boolean.' });
+  }
+  if (minDwellMinutes !== undefined && ![2, 5, 10].includes(Number(minDwellMinutes))) {
+    return res.status(400).json({ error: 'minDwellMinutes must be 2, 5, or 10.' });
+  }
+
   req.user.monthlyBudget = budget;
+  if (alertWhenExceeded !== undefined) req.user.alertWhenExceeded = alertWhenExceeded;
+  if (minDwellMinutes !== undefined) req.user.minDwellMinutes = Number(minDwellMinutes);
   await req.user.save();
 
   return res.json({ user: userPayload(req.user) });

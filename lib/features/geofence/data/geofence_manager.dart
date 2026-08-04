@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:geofence_service/geofence_service.dart';
 import 'package:geolocator/geolocator.dart' as geolocator;
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/osm_geocoding_service.dart';
 import '../../../core/services/transaction_store.dart';
@@ -37,13 +38,25 @@ class GeofenceManager {
   static final instance = GeofenceManager._();
 
   static const _dwellRadiusMeters = 60.0;
-  static const _dwellThreshold = Duration(minutes: 3);
   static const _exitRadiusMeters = 100.0;
+
+  /// How long a stop must be dwelled at before it counts as a real visit -
+  /// mirrors Budget Setup's "Minimum time before prompt" (2/5/10 min),
+  /// persisted per-account. Mutable rather than a constant so changing it
+  /// takes effect immediately without restarting tracking.
+  Duration _dwellThreshold = const Duration(minutes: 5);
 
   _PendingStop? _candidate;
   _ActiveVisit? _activeVisit;
 
+  void setDwellMinutes(int minutes) {
+    _dwellThreshold = Duration(minutes: minutes);
+  }
+
   Future<void> start(GlobalKey<NavigatorState> navigatorKey) async {
+    _dwellThreshold =
+        Duration(minutes: AuthController.instance.currentUser?.minDwellMinutes ?? 5);
+
     await NotificationService.instance.init(
       onNotificationTapped: (payload) => _handleNotificationTap(
         payload,

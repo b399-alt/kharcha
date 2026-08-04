@@ -10,6 +10,7 @@ import 'package:kharcha2/main.dart';
 import 'package:kharcha2/main_navigation.dart';
 import 'package:kharcha2/shared/models/transaction.dart';
 import 'package:kharcha2/shared/utils/date_format.dart';
+import 'package:kharcha2/shared/widgets/balance_card.dart';
 
 void main() {
   testWidgets(
@@ -137,7 +138,13 @@ void main() {
           placeName: 'Himalayan Java',
           area: 'Thamel, Kathmandu',
           category: 'food',
-          amount: 320,
+          // Deliberately not 320: Roadhouse Cafe (920, category "food") is
+          // in the same month whenever daysAgo(1) and daysAgo(3) land in
+          // the same calendar month as "today" - 920 + 320 would coincide
+          // with the Rs. 1,240 "today" total elsewhere on Dashboard,
+          // making `find.text('Rs. 1,240')` ambiguous depending on which
+          // date the suite happens to run on.
+          amount: 315,
           timeStamp: '11:20 AM',
           expenseType: 'work',
           paymentMethod: 'digital',
@@ -182,7 +189,14 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text('Rs. 1,240'), findsOneWidget);
+        // Scoped to BalanceCard specifically: Dashboard's Category pills
+        // can coincidentally show the same amount depending on which
+        // fixtures land in "this month" on whatever date the suite runs,
+        // which would otherwise make a bare find.text ambiguous.
+        expect(
+          find.descendant(of: find.byType(BalanceCard), matching: find.text('Rs. 1,240')),
+          findsOneWidget,
+        );
 
         final dashboardFinder = find.byType(DashboardScreen);
 
@@ -467,8 +481,13 @@ void main() {
 
         // Starts in NPR - Dashboard's today total is the two seeded
         // today-dated fixtures (Rs. 850 + Rs. 390 = Rs. 1,240) before any
-        // currency change.
-        expect(find.text('Rs. 1,240'), findsOneWidget);
+        // currency change. Scoped to BalanceCard: Category pills can
+        // coincidentally show the same amount depending on which fixtures
+        // land in "this month" on whatever date the suite runs.
+        expect(
+          find.descendant(of: find.byType(BalanceCard), matching: find.text('Rs. 1,240')),
+          findsOneWidget,
+        );
 
         final navBar = find.byKey(const Key('mainBottomNavBar'));
         await tester.tap(
@@ -510,8 +529,13 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.text('Rs. 1,240'), findsNothing);
-        // 1240 NPR * (1/133.5) ≈ 9.29 -> rounds to 9.
-        expect(find.text(r'$9'), findsOneWidget);
+        // 1240 NPR * (1/133.5) ≈ 9.29 -> rounds to 9. Scoped to
+        // BalanceCard: another category total could coincidentally
+        // convert to the same rounded dollar amount.
+        expect(
+          find.descendant(of: find.byType(BalanceCard), matching: find.text(r'$9')),
+          findsOneWidget,
+        );
       },
     );
   });

@@ -10,6 +10,8 @@ class AuthUser {
   final String email;
   final double monthlyBudget;
   final int alertThresholdPercent;
+  final bool alertWhenExceeded;
+  final int minDwellMinutes;
   final String? photoBase64;
   final DateTime createdAt;
 
@@ -19,6 +21,8 @@ class AuthUser {
     required this.email,
     required this.monthlyBudget,
     this.alertThresholdPercent = 80,
+    this.alertWhenExceeded = true,
+    this.minDwellMinutes = 5,
     this.photoBase64,
     required this.createdAt,
   });
@@ -30,6 +34,8 @@ class AuthUser {
       email: json['email'] as String,
       monthlyBudget: (json['monthlyBudget'] as num?)?.toDouble() ?? 0,
       alertThresholdPercent: (json['alertThresholdPercent'] as num?)?.toInt() ?? 80,
+      alertWhenExceeded: json['alertWhenExceeded'] as bool? ?? true,
+      minDwellMinutes: (json['minDwellMinutes'] as num?)?.toInt() ?? 5,
       photoBase64: json['photoBase64'] as String?,
       createdAt: DateTime.parse(json['createdAt'] as String),
     );
@@ -125,8 +131,19 @@ class AuthController extends ChangeNotifier {
   /// it in [currentUser] immediately. Throws [AuthException] on failure -
   /// callers (Budget Setup) should keep showing the previous value if this
   /// throws, rather than optimistically assuming it saved.
-  Future<void> updateBudget(double monthlyBudget) {
-    return _authorizedRequest('/api/auth/budget', {'monthlyBudget': monthlyBudget});
+  /// [alertWhenExceeded]/[minDwellMinutes] are optional so callers that
+  /// only care about the budget number (e.g. onboarding) don't need to
+  /// know about Budget Setup's other tracking preferences.
+  Future<void> updateBudget(
+    double monthlyBudget, {
+    bool? alertWhenExceeded,
+    int? minDwellMinutes,
+  }) {
+    return _authorizedRequest('/api/auth/budget', {
+      'monthlyBudget': monthlyBudget,
+      if (alertWhenExceeded != null) 'alertWhenExceeded': alertWhenExceeded,
+      if (minDwellMinutes != null) 'minDwellMinutes': minDwellMinutes,
+    });
   }
 
   /// Updates the % of monthlyBudget that triggers the "approaching your

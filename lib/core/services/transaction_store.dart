@@ -195,7 +195,7 @@ class TransactionStore extends ChangeNotifier {
       final percentAfter = spentAfter / user.monthlyBudget * 100;
       final threshold = user.alertThresholdPercent.toDouble();
 
-      if (percentBefore < 100 && percentAfter >= 100) {
+      if (user.alertWhenExceeded && percentBefore < 100 && percentAfter >= 100) {
         await NotificationService.instance.showBudgetAlert(
           title: 'Budget exceeded',
           body: "You've spent ${formatRs(spentAfter)} this month - over your "
