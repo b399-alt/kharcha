@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/currency_service.dart';
 import '../../../../core/services/transaction_store.dart';
@@ -14,7 +15,9 @@ import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
 import 'edit_profile_screen.dart';
 
-const _minTimeOptions = ['2 min', '5 min', '10 min'];
+/// Must stay in step with the server's `minDwellMinutes` enum and Budget
+/// Setup's own options - this is the same stored setting, shown twice.
+const _minDwellMinuteOptions = [2, 5, 10];
 const _alertThresholdPercents = [70, 80, 90];
 const _defaultTypeOptions = ['Personal', 'Work', 'Official', 'Business'];
 
@@ -26,21 +29,87 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
-  bool _locationTracking = true;
   bool _notifications = true;
   bool _wifiOnlySync = false;
   bool _showTypeToggleOnPrompt = true;
-  int _minTimeIndex = 1;
   int _defaultTypeIndex = 0;
   bool _isSavingAlertThreshold = false;
+  bool _isSavingMinDwell = false;
 
   void _cycle(int current, int length, ValueChanged<int> onChanged) {
     onChanged((current + 1) % length);
   }
 
+  /// Reflects and drives the real watcher. This row used to be a local
+  /// bool that did nothing, so switching it "off" left tracking running
+  /// and switching it back "on" fixed nothing if tracking had never
+  /// started in the first place.
+  Future<void> _setLocationTracking(bool enabled) async {
+    if (enabled) {
+      try {
+        await GeofenceManager.instance.start(appNavigatorKey);
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Couldn't start tracking ($e).")),
+        );
+      }
+    } else {
+      await GeofenceManager.instance.stop();
+    }
+    if (mounted) setState(() {});
+  }
+
+  /// Cycles the real per-account dwell threshold, the same value Budget
+  /// Setup edits. This row previously cycled a local int that nothing read,
+  /// so it displayed a number unrelated to the setting actually in force
+  /// and changing it had no effect on when prompts fire.
+  Future<void> _cycleMinDwell() async {
+    // These preferences live on the server against the signed-in account,
+    // so with no session there is nowhere to save them - better to say so
+    // than to spin on a request that can only fail.
+    final user = AuthController.instance.currentUser;
+    if (user == null) {
+      _showSignInRequired();
+      return;
+    }
+
+    final currentIndex = _minDwellMinuteOptions.indexOf(user.minDwellMinutes);
+    final next = _minDwellMinuteOptions[
+        ((currentIndex < 0 ? 0 : currentIndex) + 1) % _minDwellMinuteOptions.length];
+
+    setState(() => _isSavingMinDwell = true);
+    try {
+      // /api/auth/budget is the endpoint that owns these tracking
+      // preferences, so the current budget goes along unchanged rather
+      // than being edited here - same call Budget Setup makes.
+      await AuthController.instance.updateBudget(
+        user.monthlyBudget,
+        minDwellMinutes: next,
+      );
+      GeofenceManager.instance.setDwellMinutes(next);
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _isSavingMinDwell = false);
+    }
+  }
+
+  void _showSignInRequired() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Sign in to change this setting.')),
+    );
+  }
+
   Future<void> _cycleAlertThreshold() async {
-    final current = AuthController.instance.currentUser?.alertThresholdPercent ?? 80;
-    final currentIndex = _alertThresholdPercents.indexOf(current);
+    final user = AuthController.instance.currentUser;
+    if (user == null) {
+      _showSignInRequired();
+      return;
+    }
+
+    final currentIndex = _alertThresholdPercents.indexOf(user.alertThresholdPercent);
     final next = _alertThresholdPercents[
         ((currentIndex < 0 ? 0 : currentIndex) + 1) % _alertThresholdPercents.length];
 
@@ -203,8 +272,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               _toggleRow(
                 FeatherIcons.mapPin,
                 'Location tracking',
-                _locationTracking,
-                (v) => setState(() => _locationTracking = v),
+                GeofenceManager.instance.isTracking,
+                _setLocationTracking,
               ),
               _toggleRow(
                 FeatherIcons.bell,
@@ -215,12 +284,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
               _valueRow(
                 FeatherIcons.clock,
                 'Minimum time before prompt',
-                _minTimeOptions[_minTimeIndex],
-                () => setState(() => _cycle(
-                      _minTimeIndex,
-                      _minTimeOptions.length,
-                      (v) => _minTimeIndex = v,
-                    )),
+                _isSavingMinDwell
+                    ? 'Saving…'
+                    : '${AuthController.instance.currentUser?.minDwellMinutes ?? 5} min',
+                _isSavingMinDwell ? () {} : _cycleMinDwell,
               ),
               _toggleRow(
                 FeatherIcons.wifiOff,

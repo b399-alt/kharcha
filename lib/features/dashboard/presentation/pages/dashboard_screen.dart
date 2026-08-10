@@ -3,8 +3,10 @@ import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/transaction_store.dart';
+import '../../../geofence/data/geofence_manager.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
 import '../../../../shared/models/mock_data.dart';
@@ -32,7 +34,27 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   String _selectedView = 'All';
-  bool _trackingOn = true;
+
+  /// Read from the manager rather than held as local state - this pill used
+  /// to be a plain bool that flipped a label and did nothing else, so it
+  /// would cheerfully say "Tracking on" when nothing was running at all.
+  bool get _trackingOn => GeofenceManager.instance.isTracking;
+
+  Future<void> _toggleTracking() async {
+    if (_trackingOn) {
+      await GeofenceManager.instance.stop();
+    } else {
+      try {
+        await GeofenceManager.instance.start(appNavigatorKey);
+      } catch (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text("Couldn't start tracking ($e).")),
+        );
+      }
+    }
+    if (mounted) setState(() {});
+  }
 
   String get _greeting {
     final hour = DateTime.now().hour;
@@ -287,7 +309,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         InkWell(
-          onTap: () => setState(() => _trackingOn = !_trackingOn),
+          onTap: _toggleTracking,
           borderRadius: BorderRadius.circular(999),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

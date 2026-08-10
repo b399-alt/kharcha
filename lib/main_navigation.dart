@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'core/constants/colors.dart';
 import 'core/constants/typography.dart';
+import 'core/navigation/app_navigator.dart';
 import 'core/services/currency_service.dart';
 import 'features/dashboard/presentation/pages/dashboard_screen.dart';
+import 'features/geofence/data/geofence_manager.dart';
 import 'features/history/presentation/pages/history_screen.dart';
 import 'features/map_heatmap/presentation/pages/map_screen.dart';
 import 'features/profile/presentation/pages/profile_screen.dart';
@@ -23,6 +25,20 @@ class _MainNavigationState extends State<MainNavigation> {
   // landing on Home or - worse, since tab switches don't push routes onto
   // the Navigator - immediately minimizing the app from any non-Home tab.
   final List<int> _tabHistory = [0];
+
+  @override
+  void initState() {
+    super.initState();
+    // If a notification tap is what launched the app, this is the first
+    // point where there's actually somewhere to show the Spend Prompt -
+    // GeofenceManager.start() runs back on Splash, before any of this
+    // exists. Both entry paths (Splash auto-resume and the Permission
+    // screen) end up here, so this covers them equally.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      GeofenceManager.instance.flushPendingLaunchTap(appNavigatorKey);
+    });
+  }
 
   void _selectTab(int index) {
     if (index == _selectedIndex) return;

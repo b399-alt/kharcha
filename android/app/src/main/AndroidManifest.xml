@@ -20,11 +20,13 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
-        <!-- Geofence Service -->
-        <service
-            android:name="com.pravera.geofence_service.service.GeofenceForegroundService"
-            android:foregroundServiceType="location"
-            android:exported="false" />
+        <!-- Location tracking runs in geolocator's own foreground service,
+             which the plugin declares and starts itself (see
+             ForegroundNotificationConfig in GeofenceManager). There used to
+             be a declaration for geofence_service's GeofenceForegroundService
+             here, but that class does not exist in geofence_service 6.x -
+             it was pure Dart with an empty native stub - so the declaration
+             was dead and no foreground service ever actually ran. -->
 
         <activity
             android:name=".MainActivity"

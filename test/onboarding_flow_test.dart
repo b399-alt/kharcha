@@ -423,10 +423,25 @@ void main() {
       // feedback: neither is the point of the app).
       expect(find.text('Badges'), findsNothing);
 
-      // Toggle a switch.
+      // Toggle a switch. The first one is "Location tracking", which is
+      // wired to the real GeofenceManager now rather than a local bool -
+      // so with no location platform available under flutter_test it
+      // reports the failure instead of silently flipping to "on" and
+      // claiming to be tracking.
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(
+        tester.widget<Switch>(find.byType(Switch).first).value,
+        isFalse,
+        reason: 'tracking should not read as on when it failed to start',
+      );
+
+      // Drain that error SnackBar before continuing: ScaffoldMessenger
+      // queues rather than replaces, so anything shown later in this test
+      // would sit behind it for four seconds and never be found.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
       // The settings groups sit below the fold of Profile's ListView.
       // scrollUntilVisible's `scrollable` finder needs to resolve to
@@ -442,11 +457,25 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
 
-      // Cycle a value row (defaults to "5 min").
+      // "Minimum time before prompt" shows the real per-account setting
+      // (defaulting to 5 min with no session, as here) rather than the
+      // local counter it used to cycle. Since it now saves to the server
+      // against the signed-in user, tapping it with no session must say so
+      // instead of optimistically showing a value that was never stored.
+      expect(find.text('5 min'), findsOneWidget);
       await tester.tap(find.text('5 min'));
-      await tester.pumpAndSettle();
+      // Bounded pumps, not pumpAndSettle: settling would run virtual time
+      // past the SnackBar's own auto-dismiss timer, so it would already be
+      // gone by the time it's asserted on.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
       expect(tester.takeException(), isNull);
-      expect(find.text('10 min'), findsOneWidget);
+      expect(find.text('5 min'), findsOneWidget);
+      expect(find.text('Sign in to change this setting.'), findsOneWidget);
+
+      // Let it dismiss so it can't sit over the rows tapped further down.
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
       // Scroll further down to reveal the PRIVACY section.
       await tester.drag(profileList, const Offset(0, -700));

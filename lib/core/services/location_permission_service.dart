@@ -29,6 +29,38 @@ class LocationPermissionService {
 
   Future<bool> openSettings() => Geolocator.openAppSettings();
 
+  /// Whether the user has granted "Allow all the time" rather than just
+  /// "While using the app".
+  ///
+  /// This distinction is the whole ballgame for Kharcha: the app's premise
+  /// is detecting that you left a shop while it sits in your pocket, and
+  /// Android only keeps feeding an app locations in that situation if
+  /// background access was granted. With merely `whileInUse`, tracking
+  /// looks live but quietly stops the moment the app isn't on screen.
+  Future<bool> hasBackgroundPermission() async {
+    final permission = await Geolocator.checkPermission();
+    return permission == LocationPermission.always;
+  }
+
+  /// Asks for background ("Allow all the time") location.
+  ///
+  /// Returns true only if it ended up actually granted. On Android 11+ the
+  /// OS refuses to show an in-app dialog for this at all - the user has to
+  /// choose it themselves on the app's settings page - so a false result
+  /// here is expected and callers should offer [openSettings] rather than
+  /// treating it as a hard failure. Foreground permission must already be
+  /// granted before this is called, or the request is rejected outright.
+  Future<bool> requestBackgroundPermission() async {
+    try {
+      if (await ph.Permission.locationAlways.isGranted) return true;
+      final status = await ph.Permission.locationAlways.request();
+      return status.isGranted;
+    } catch (_) {
+      // Not available on this platform/OS version - nothing more to do.
+      return false;
+    }
+  }
+
   /// Without this, Android's Doze/App Standby battery optimization can
   /// suspend background location polling for long stretches while the
   /// screen is off, delaying geofence-exit detection by an hour or more

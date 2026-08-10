@@ -64,6 +64,45 @@ class NotificationService {
     return ensureInitialized(onNotificationTapped: onNotificationTapped);
   }
 
+  /// Returns the payload of a notification whose tap *launched* the app,
+  /// or null if it started normally.
+  ///
+  /// This is not redundant with [ensureInitialized]'s tap callback:
+  /// flutter_local_notifications deliberately does not invoke
+  /// `onDidReceiveNotificationResponse` when the tap is what started a
+  /// dead process - that launch is only ever reported here. Without this,
+  /// tapping a spend prompt that had been sitting in the shade since
+  /// before Android reclaimed the app would just open the Dashboard and
+  /// silently drop the prompt.
+  ///
+  /// Safe to call before or after [ensureInitialized]; returns null rather
+  /// than throwing if the platform has nothing to report.
+  Future<String?> consumeLaunchPayload() async {
+    try {
+      final details = await _plugin.getNotificationAppLaunchDetails();
+      if (details == null || !details.didNotificationLaunchApp) return null;
+
+      final response = details.notificationResponse;
+      if (response == null) return null;
+
+      // An inline "Log amount" reply that cold-started the app should
+      // still save straight away, exactly as it would have if the app had
+      // been alive - it never opens UI either way.
+      if (response.actionId == quickLogActionId && response.input != null) {
+        final payload = response.payload;
+        if (payload != null) {
+          await saveQuickLogTransaction(payload, response.input!);
+        }
+        return null;
+      }
+
+      return response.payload;
+    } catch (_) {
+      // No platform implementation (tests) - nothing was launched by a tap.
+      return null;
+    }
+  }
+
   Future<void> showSpendPrompt({
     required int id,
     required String title,

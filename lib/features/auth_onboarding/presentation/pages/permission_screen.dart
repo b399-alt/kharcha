@@ -78,6 +78,60 @@ class _PermissionScreenState extends State<PermissionScreen> {
     );
   }
 
+  /// "While using the app" is not enough for Kharcha to do the one thing
+  /// it exists to do - notice you left a shop while your phone is in your
+  /// pocket. Android needs "Allow all the time" for that, and it is a
+  /// separate grant that has to be asked for after the basic one.
+  ///
+  /// Never blocks the flow: if the user says no, tracking still runs while
+  /// the app is open and manual logging is unaffected - they just get told
+  /// plainly what they'll miss, instead of the app claiming "Tracking on"
+  /// and then never nudging them.
+  Future<void> _ensureBackgroundPermission() async {
+    if (await _locationPermissionService.hasBackgroundPermission()) return;
+    if (!mounted) return;
+
+    final granted =
+        await _locationPermissionService.requestBackgroundPermission();
+    if (granted || !mounted) return;
+
+    // Android 11+ won't grant this from an in-app dialog at all, so the
+    // only honest next step is pointing at the settings page.
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text('Allow location all the time?',
+            style: KharchaTypography.title),
+        content: Text(
+          'Kharcha only spots your spending when it can check your '
+          'location with the app closed. Right now it can only do that '
+          'while the app is open, so you may not get a nudge after you '
+          'leave a shop.\n\n'
+          'To fix it, open settings and set Location to "Allow all the '
+          'time".',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Not now'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _locationPermissionService.openSettings();
+            },
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _onAllow() async {
     setState(() => _isRequesting = true);
     final result = await _locationPermissionService.checkAndRequest();
@@ -85,6 +139,8 @@ class _PermissionScreenState extends State<PermissionScreen> {
 
     switch (result) {
       case LocationPermissionResult.granted:
+        await _ensureBackgroundPermission();
+        if (!mounted) return;
         await _locationPermissionService.requestIgnoreBatteryOptimizations();
         try {
           await GeofenceManager.instance.start(appNavigatorKey);

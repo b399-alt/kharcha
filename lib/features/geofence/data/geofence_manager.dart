@@ -1,7 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:geofence_service/geofence_service.dart';
-import 'package:geolocator/geolocator.dart' as geolocator;
+import 'package:geolocator/geolocator.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/osm_geocoding_service.dart';
@@ -9,52 +10,65 @@ import '../../../core/services/transaction_store.dart';
 import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
 import '../presentation/widgets/spend_prompt_sheet.dart';
+import 'stop_detector.dart';
 
-/// Wires geofence_service to a notification-driven Spend Prompt flow,
-/// detecting every place the user stops at - not just one fixed point.
+/// Watches the user's location for real "stops" and turns each departure
+/// into a notification-driven Spend Prompt - detecting every place the
+/// user stops at, not just one fixed point.
 ///
-/// geofence_service can only report ENTER/EXIT for geofences you've
-/// already registered; it has no primitive for "the user just arrived
-/// somewhere new". So instead of registering one static geofence up
-/// front, this watches the raw location stream itself: once the user has
+/// There is no primitive anywhere for "the user just arrived somewhere
+/// new", so this watches the raw location stream itself: once the user has
 /// stayed within [_dwellRadiusMeters] of a point for [_dwellThreshold],
 /// that's treated as a real visit (not just passing through, e.g. stopped
-/// at a crosswalk), and a geofence is registered there dynamically. When
-/// the user leaves it, the existing EXIT-driven Spend Prompt flow fires,
-/// the geofence is torn down, and the state machine resets to watch for
+/// at a crosswalk). When they then get more than [_exitRadiusMeters] away,
+/// the Spend Prompt flow fires and the state machine resets to watch for
 /// the next stop - so a trip to two different cafes each get their own
-/// prompt, instead of only ever detecting whichever point tracking
-/// happened to start at.
+/// prompt.
+///
+/// This deliberately uses `geolocator`'s position stream directly rather
+/// than a geofencing package. The `geofence_service` package this used to
+/// depend on is discontinued, is pure Dart with no native side at all (so
+/// nothing kept location flowing once Android backgrounded the app), and
+/// dropped every reading with `isMock` set - which made it impossible to
+/// test on an emulator. `geolocator`'s [ForegroundNotificationConfig]
+/// gives a genuine `foregroundServiceType=location` service instead, which
+/// is what actually keeps detection alive with the screen off and the
+/// phone in a pocket. The geofence maths involved is a single
+/// distance-from-anchor comparison, so nothing of value was lost.
 ///
 /// Exit events are resolved to a real place name/area via OpenStreetMap's
-/// Nominatim reverse-geocoding API - it returns the actual tagged
-/// point-of-interest name (a cafe, shop, market, etc.) when one exists at
-/// that coordinate, not just the neighbourhood. If the call fails (offline,
-/// timeout, no data for the coordinates), it falls back to a raw-coordinate
-/// label so the flow never breaks.
+/// Nominatim reverse-geocoding API. If the call fails (offline, timeout,
+/// no data for the coordinates), it falls back to a raw-coordinate label
+/// so the flow never breaks.
 class GeofenceManager {
   GeofenceManager._();
 
   static final instance = GeofenceManager._();
 
-  static const _dwellRadiusMeters = 60.0;
-  static const _exitRadiusMeters = 100.0;
+  /// All the actual "have they stopped / have they left" judgement lives
+  /// here, deliberately kept free of plugins so it can be tested directly.
+  /// The default dwell threshold mirrors Profile's "Minimum time before
+  /// prompt" (2/5/10 min) and is overwritten per-account in [start].
+  final _detector = StopDetector(dwellThreshold: const Duration(minutes: 5));
 
-  /// How long a stop must be dwelled at before it counts as a real visit -
-  /// mirrors Budget Setup's "Minimum time before prompt" (2/5/10 min),
-  /// persisted per-account. Mutable rather than a constant so changing it
-  /// takes effect immediately without restarting tracking.
-  Duration _dwellThreshold = const Duration(minutes: 5);
+  StreamSubscription<Position>? _positionSubscription;
 
-  _PendingStop? _candidate;
-  _ActiveVisit? _activeVisit;
+  /// A payload from a notification the user tapped while the app's process
+  /// was dead. It can't be acted on at the moment it's read (there's no
+  /// navigator yet), so it's parked here until [flushPendingLaunchTap].
+  String? _pendingLaunchPayload;
+
+  /// Whether location is actively being watched right now. Drives the
+  /// Dashboard's tracking pill and Profile's tracking toggle so they
+  /// report the real state rather than a local guess.
+  bool get isTracking => _positionSubscription != null;
 
   void setDwellMinutes(int minutes) {
-    _dwellThreshold = Duration(minutes: minutes);
+    _detector.dwellThreshold = Duration(minutes: minutes);
   }
 
   Future<void> start(GlobalKey<NavigatorState> navigatorKey) async {
-    _dwellThreshold =
+    _detector.dwellThreshold =
         Duration(minutes: AuthController.instance.currentUser?.minDwellMinutes ?? 5);
 
     await NotificationService.instance.init(
@@ -64,115 +78,95 @@ class GeofenceManager {
       ),
     );
 
-    GeofenceService.instance.setup(
-      // Tuned for ~10s worst-case exit-to-notification latency
-      // (interval + statusChangeDelayMs), while still keeping a real
-      // debounce window so ordinary GPS jitter near the boundary doesn't
-      // fire a false EXIT.
-      interval: 3000,
-      accuracy: 100,
-      loiteringDelayMs: 60000,
-      statusChangeDelayMs: 7000,
-      useActivityRecognition: false,
-      allowMockLocations: false,
-      printDevLog: false,
-      geofenceRadiusSortType: GeofenceRadiusSortType.DESC,
-    );
+    // If the app was launched by tapping a spend prompt (rather than the
+    // launcher icon), that tap is only ever reported here - the normal tap
+    // callback above is not invoked for it. See [flushPendingLaunchTap].
+    _pendingLaunchPayload ??=
+        await NotificationService.instance.consumeLaunchPayload();
 
-    GeofenceService.instance.addGeofenceStatusChangeListener(
-      _onGeofenceStatusChanged,
-    );
-    GeofenceService.instance.addLocationChangeListener(_onLocationChanged);
+    // Idempotent: Splash restarts tracking on every cold launch, and the
+    // Permission screen starts it after a fresh grant - whichever runs
+    // second must not end up with two live streams both racing the same
+    // state machine.
+    if (_positionSubscription != null) return;
 
-    // Starts with no geofences registered - the location listener above
-    // registers one dynamically once it recognizes a real stop.
-    await GeofenceService.instance.start();
+    _detector.reset();
+
+    _positionSubscription =
+        Geolocator.getPositionStream(locationSettings: _locationSettings())
+            .listen(
+      _onPosition,
+      // A transient stream error (a dropped GPS fix, location briefly
+      // switched off) must not tear tracking down permanently.
+      onError: (Object error) => debugPrint('Location stream error: $error'),
+      cancelOnError: false,
+    );
+  }
+
+  LocationSettings _locationSettings() {
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        // Every fix matters here - the dwell timer needs to see that the
+        // user is *staying* put, which a distance filter would suppress.
+        distanceFilter: 0,
+        // 5s, not the 3s this used to poll at. That 3s was set when the
+        // watcher was silently being suspended in the background anyway,
+        // so its cost was never really paid; now that a real foreground
+        // service keeps it running continuously, the battery drain is
+        // genuine. At 5s a confirmed exit still lands ~10s after crossing
+        // the boundary (two readings), which is the latency target, while
+        // polling GPS a third less often.
+        intervalDuration: const Duration(seconds: 5),
+        // This is the whole point of using geolocator directly: it starts
+        // a real foreground service, so Android keeps delivering locations
+        // with the screen off instead of silently suspending detection the
+        // moment the app leaves the foreground.
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'Kharcha is watching for spends',
+          notificationText:
+              "You'll get a nudge when you leave a place you stopped at.",
+          notificationChannelName: 'Spend tracking',
+          enableWakeLock: true,
+          setOngoing: true,
+        ),
+      );
+    }
+    return const LocationSettings(
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 0,
+    );
   }
 
   Future<void> stop() async {
-    await GeofenceService.instance.stop();
-    _candidate = null;
-    _activeVisit = null;
+    await _positionSubscription?.cancel();
+    _positionSubscription = null;
+    _detector.reset();
   }
 
-  /// Runs on every raw location update, independent of any registered
-  /// geofence. Only tracks candidate stops while there's no confirmed
-  /// visit in progress - once one is confirmed, the registered geofence's
-  /// own EXIT event (below) takes over.
-  void _onLocationChanged(Location location) {
-    if (_activeVisit != null) return;
-
-    final candidate = _candidate;
-    if (candidate == null) {
-      _candidate = _PendingStop(location.latitude, location.longitude, DateTime.now());
-      return;
-    }
-
-    final distance = geolocator.Geolocator.distanceBetween(
-      candidate.lat,
-      candidate.lng,
-      location.latitude,
-      location.longitude,
+  void _onPosition(Position position) {
+    final exit = _detector.onPosition(
+      lat: position.latitude,
+      lng: position.longitude,
+      accuracy: position.accuracy,
+      now: DateTime.now(),
     );
+    if (exit == null) return;
 
-    if (distance > _dwellRadiusMeters) {
-      // Moved on before dwelling long enough here - just passing through
-      // (e.g. walking, a traffic light). Start tracking a fresh candidate
-      // from this new point instead.
-      _candidate = _PendingStop(location.latitude, location.longitude, DateTime.now());
-      return;
-    }
-
-    if (DateTime.now().difference(candidate.since) < _dwellThreshold) {
-      return; // Still within the radius, but hasn't dwelled long enough yet.
-    }
-
-    // Confirmed: stayed within ~60m for 3+ minutes - treat this as a real
-    // visit and start watching for the user to leave it.
-    final geofenceId = 'visit_${DateTime.now().millisecondsSinceEpoch}';
-    _activeVisit = _ActiveVisit(
-      geofenceId: geofenceId,
-      lat: candidate.lat,
-      lng: candidate.lng,
-      enteredAt: candidate.since,
-    );
-    _candidate = null;
-
-    GeofenceService.instance.addGeofence(
-      Geofence(
-        id: geofenceId,
-        latitude: candidate.lat,
-        longitude: candidate.lng,
-        radius: [GeofenceRadius(id: 'radius_100m', length: _exitRadiusMeters)],
-      ),
-    );
+    // The detector has already dropped this visit and gone back to
+    // watching for the next stop, so a failure in anything below (reverse
+    // geocoding, notifying) can never leave the app stuck only ever
+    // detecting this one place.
+    unawaited(_handleExit(exit));
   }
 
-  Future<void> _onGeofenceStatusChanged(
-    Geofence geofence,
-    GeofenceRadius radius,
-    GeofenceStatus status,
-    Location location,
-  ) async {
-    if (status != GeofenceStatus.EXIT) return;
-
-    final visit = _activeVisit;
-    // Guards against a stale/duplicate event for a visit that's already
-    // been torn down.
-    if (visit == null || visit.geofenceId != geofence.id) return;
-
-    // Tear this visit down and go back to watching for the next stop
-    // regardless of what happens below (reverse geocoding, saving, etc.)
-    // - a failure in any of that must never leave the app stuck only
-    // ever detecting this one place.
-    _activeVisit = null;
-    GeofenceService.instance.removeGeofenceById(geofence.id);
-
-    final visitMinutes = DateTime.now().difference(visit.enteredAt).inMinutes;
+  Future<void> _handleExit(ConfirmedExit visit) async {
+    final visitMinutes = visit.visitMinutes;
 
     // Reverse-geocode where the visit actually happened (the confirmed
-    // stop's center), not the exit event's location (which is wherever
-    // the user has walked to, ~100m+ away, by the time EXIT fires).
+    // stop's centre), not the current position - by the time an exit is
+    // confirmed the user is 100m+ away, so geocoding here would describe
+    // wherever they walked to instead of the place they left.
     final resolved = await OsmGeocodingService.instance.reverseGeocode(
       lat: visit.lat,
       lng: visit.lng,
@@ -201,6 +195,16 @@ class GeofenceManager {
     );
   }
 
+  /// Opens the Spend Prompt for a notification that was tapped while the
+  /// app's process was dead. Called once the main navigation is on screen,
+  /// since [start] runs before there's anywhere to show a sheet.
+  void flushPendingLaunchTap(GlobalKey<NavigatorState> navigatorKey) {
+    final payload = _pendingLaunchPayload;
+    if (payload == null) return;
+    _pendingLaunchPayload = null;
+    _handleNotificationTap(payload, navigatorKey);
+  }
+
   void _handleNotificationTap(
     String payload,
     GlobalKey<NavigatorState> navigatorKey,
@@ -208,17 +212,23 @@ class GeofenceManager {
     final context = navigatorKey.currentContext;
     if (context == null) return;
 
-    final data = jsonDecode(payload) as Map<String, dynamic>;
-    final lat = (data['lat'] as num).toDouble();
-    final lng = (data['lng'] as num).toDouble();
-    final visitMinutes = data['visitMinutes'] as int;
+    final Map<String, dynamic> data;
+    try {
+      data = jsonDecode(payload) as Map<String, dynamic>;
+    } catch (_) {
+      return; // Not a spend-prompt payload - nothing sensible to open.
+    }
+
+    final lat = (data['lat'] as num?)?.toDouble();
+    final lng = (data['lng'] as num?)?.toDouble();
+    if (lat == null || lng == null) return;
 
     final place = VisitedPlace(
-      placeName: data['placeName'] as String,
-      area: data['area'] as String,
+      placeName: data['placeName'] as String? ?? 'Unknown place',
+      area: data['area'] as String? ?? '',
       category: 'other',
       exitTime: formatTime12h(DateTime.now()),
-      visitMinutes: visitMinutes,
+      visitMinutes: (data['visitMinutes'] as num?)?.toInt() ?? 0,
       latitude: lat,
       longitude: lng,
     );
@@ -257,28 +267,3 @@ class GeofenceManager {
   }
 }
 
-/// A candidate stop the user hasn't dwelled at long enough yet to confirm
-/// as a real visit.
-class _PendingStop {
-  final double lat;
-  final double lng;
-  final DateTime since;
-
-  _PendingStop(this.lat, this.lng, this.since);
-}
-
-/// A confirmed visit with a geofence currently registered, waiting for the
-/// user to leave it.
-class _ActiveVisit {
-  final String geofenceId;
-  final double lat;
-  final double lng;
-  final DateTime enteredAt;
-
-  _ActiveVisit({
-    required this.geofenceId,
-    required this.lat,
-    required this.lng,
-    required this.enteredAt,
-  });
-}
