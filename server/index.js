@@ -8,53 +8,69 @@ const { startTelemetry, stopTelemetry } = require('./utils/telemetry');
 const mongoUri = process.env.MONGODB_URI;
 const port = Number(process.env.PORT || 4000);
 
+function configError(message) {
+  const error = new Error(message);
+  error.isConfigError = true;
+  return error;
+}
+
 function timeoutFromEnv(name, fallback) {
   const value = Number(process.env[name] ?? fallback);
   if (!Number.isInteger(value) || value < 1_000 || value > 120_000) {
-    throw new Error(`${name} must be an integer between 1000 and 120000.`);
+    throw configError(`${name} must be an integer between 1000 and 120000.`);
   }
   return value;
 }
 
 async function start() {
   if (!['development', 'test', 'production'].includes(process.env.NODE_ENV)) {
-    throw new Error('NODE_ENV must be explicitly set to development, test, or production.');
+    throw configError('NODE_ENV must be explicitly set to development, test, or production.');
   }
   if (process.env.NODE_ENV === 'production' &&
       process.env.TRUST_PROXY_HOPS === undefined) {
-    throw new Error(
+    throw configError(
       'TRUST_PROXY_HOPS must be explicitly set to the trusted production proxy chain length.',
     );
   }
   if (process.env.NODE_ENV === 'production') {
     const publicUrl = process.env.KHARCHA_PUBLIC_API_URL;
     if (!publicUrl) {
-      throw new Error('KHARCHA_PUBLIC_API_URL is required in production.');
+      throw configError('KHARCHA_PUBLIC_API_URL is required in production.');
     }
-    const parsedPublicUrl = new URL(publicUrl);
+    let parsedPublicUrl;
+    try {
+      parsedPublicUrl = new URL(publicUrl);
+    } catch {
+      throw configError('KHARCHA_PUBLIC_API_URL must be a valid HTTPS URL.');
+    }
     if (parsedPublicUrl.protocol !== 'https:' ||
         parsedPublicUrl.username || parsedPublicUrl.password ||
         parsedPublicUrl.search || parsedPublicUrl.hash) {
-      throw new Error('KHARCHA_PUBLIC_API_URL must be an HTTPS URL without credentials or fragments.');
+      throw configError('KHARCHA_PUBLIC_API_URL must be an HTTPS URL without credentials or fragments.');
     }
     if (!process.env.EMAIL_WEBHOOK_URL) {
-      throw new Error('EMAIL_WEBHOOK_URL is required in production for verification and password reset.');
+      throw configError('EMAIL_WEBHOOK_URL is required in production for verification and password reset.');
     }
-    const parsedWebhookUrl = new URL(process.env.EMAIL_WEBHOOK_URL);
+    let parsedWebhookUrl;
+    try {
+      parsedWebhookUrl = new URL(process.env.EMAIL_WEBHOOK_URL);
+    } catch {
+      throw configError('EMAIL_WEBHOOK_URL must be a valid HTTPS URL.');
+    }
     if (parsedWebhookUrl.protocol !== 'https:' ||
         parsedWebhookUrl.username || parsedWebhookUrl.password) {
-      throw new Error('EMAIL_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
+      throw configError('EMAIL_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
     }
   }
   if (!mongoUri) {
-    throw new Error('MONGODB_URI is not set. Add it to server/.env (see .env.example).');
+    throw configError('MONGODB_URI is not set. Add it to server/.env (see .env.example).');
   }
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32 ||
       process.env.JWT_SECRET.startsWith('replace-with-')) {
-    throw new Error('JWT_SECRET must be at least 32 characters (see .env.example).');
+    throw configError('JWT_SECRET must be at least 32 characters (see .env.example).');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65_535) {
-    throw new Error('PORT must be a valid TCP port.');
+    throw configError('PORT must be a valid TCP port.');
   }
 
   await startTelemetry();
@@ -107,7 +123,13 @@ async function start() {
 
 if (require.main === module) {
   start().catch((error) => {
-    logger.fatal({ errorType: error.name ?? 'Error' }, 'Kharcha API startup failed.');
+    logger.fatal(
+      {
+        errorType: error.name ?? 'Error',
+        ...(error.isConfigError ? { reason: error.message } : {}),
+      },
+      'Kharcha API startup failed.',
+    );
     Promise.allSettled([closeRedis(), stopTelemetry()])
       .finally(() => {
         process.exitCode = 1;
