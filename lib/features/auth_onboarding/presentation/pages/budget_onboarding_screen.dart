@@ -54,7 +54,9 @@ class _BudgetOnboardingScreenState extends State<BudgetOnboardingScreen> {
     } on AuthException catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -82,7 +84,10 @@ class _BudgetOnboardingScreenState extends State<BudgetOnboardingScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-              const Text('Set your monthly budget', style: KharchaTypography.titleLarge),
+              const Text(
+                'Set your monthly budget',
+                style: KharchaTypography.titleLarge,
+              ),
               const SizedBox(height: 12),
               Text(
                 "This helps Kharcha show you how much you've got left as you "
@@ -105,7 +110,10 @@ class _BudgetOnboardingScreenState extends State<BudgetOnboardingScreen> {
                   prefixStyle: KharchaTypography.body,
                   filled: true,
                   fillColor: KharchaColors.surface,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 14,
+                  ),
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide: BorderSide.none,

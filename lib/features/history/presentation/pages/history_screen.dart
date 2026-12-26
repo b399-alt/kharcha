@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
@@ -8,10 +10,8 @@ import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
 import '../../../../shared/widgets/transaction_row.dart';
+import '../../../../shared/widgets/transaction_skeleton.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
-
-const _dateFilters = ['All', 'Today', 'This Week', 'This Month', 'Custom Range'];
-const _typeFilters = ['All Types', 'Personal', 'Work', 'Official', 'Business'];
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -21,32 +21,35 @@ class HistoryScreen extends StatefulWidget {
 }
 
 class _HistoryScreenState extends State<HistoryScreen> {
-  String _dateFilter = 'All';
-  String _typeFilter = 'All Types';
-  DateTimeRange? _customRange;
+  final _searchController = TextEditingController();
+  Timer? _searchTimer;
+  String _searchQuery = '';
+
+  @override
+  void dispose() {
+    _searchTimer?.cancel();
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _onSearchChanged(String value) {
+    _searchTimer?.cancel();
+    _searchTimer = Timer(const Duration(milliseconds: 300), () {
+      if (mounted) setState(() => _searchQuery = value.trim().toLowerCase());
+    });
+  }
 
   List<HistoryEntry> _filterEntries(List<HistoryEntry> entries) {
     return entries.where((entry) {
-      final matchesDate = switch (_dateFilter) {
-        'Today' => isSameDay(entry.date, DateTime.now()),
-        'This Week' => isWithinLastDays(entry.date, 7),
-        'This Month' => isSameMonth(entry.date, DateTime.now()),
-        'Custom Range' => _customRange == null
-            ? true
-            : !entry.date.isBefore(_customRange!.start) &&
-                !entry.date.isAfter(
-                  _customRange!.end.add(const Duration(days: 1)),
-                ),
-        _ => true,
-      };
-      final matchesType = switch (_typeFilter) {
-        'Personal' => entry.transaction.expenseType == 'personal',
-        'Work' => entry.transaction.expenseType == 'work',
-        'Official' => entry.transaction.expenseType == 'official',
-        'Business' => entry.transaction.expenseType == 'business',
-        _ => true,
-      };
-      return matchesDate && matchesType;
+      final query = _searchQuery;
+      final transaction = entry.transaction;
+      final matchesSearch =
+          query.isEmpty ||
+          transaction.placeName.toLowerCase().contains(query) ||
+          transaction.area.toLowerCase().contains(query) ||
+          transaction.category.toLowerCase().contains(query) ||
+          transaction.amount.toString().contains(query);
+      return matchesSearch;
     }).toList();
   }
 
@@ -61,39 +64,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
     return groups.entries.toList();
   }
 
-  Future<void> _onDateFilterTap(String filter) async {
-    if (filter == 'Custom Range') {
-      final now = DateTime.now();
-      final picked = await showDateRangePicker(
-        context: context,
-        firstDate: DateTime(now.year - 1),
-        lastDate: now,
-        initialDateRange: _customRange ??
-            DateTimeRange(start: now.subtract(const Duration(days: 7)), end: now),
-      );
-      if (picked == null) return;
-      setState(() {
-        _dateFilter = filter;
-        _customRange = picked;
-      });
-      return;
-    }
-    setState(() => _dateFilter = filter);
-  }
-
   Future<void> _deleteEntry(HistoryEntry entry) async {
     // Immediate feedback that the tap registered - without this, a slow
     // request (e.g. the free-tier backend waking from idle sleep) looks
     // identical to the app having frozen, with nothing on screen for
     // however long the network call takes.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Deleting…')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Deleting…')));
     try {
       await TransactionStore.instance.delete(entry.transaction.id);
     } on TransactionException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -107,7 +92,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
       await TransactionStore.instance.update(updated);
     } on TransactionException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     }
   }
 
@@ -147,8 +134,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
             _DetailRow(
               label: 'Date',
-              value:
-                  '${groupLabelForDate(entry.date)} · ${t.timeStamp}',
+              value: '${groupLabelForDate(entry.date)} · ${t.timeStamp}',
             ),
             _DetailRow(
               label: 'Category',
@@ -192,23 +178,33 @@ class _HistoryScreenState extends State<HistoryScreen> {
         child: Column(
           children: [
             const Padding(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, 0),
-              child: Text('History', style: KharchaTypography.titleLarge),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: _FilterPillRow(
-                options: _dateFilters,
-                selected: _dateFilter,
-                onTap: _onDateFilterTap,
+              padding: EdgeInsets.fromLTRB(20, 18, 20, 2),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Text('History', style: KharchaTypography.titleLarge),
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              child: _FilterPillRow(
-                options: _typeFilters,
-                selected: _typeFilter,
-                onTap: (f) => setState(() => _typeFilter = f),
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
+              child: TextField(
+                key: const Key('historySearch'),
+                controller: _searchController,
+                onChanged: _onSearchChanged,
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search expenses',
+                  prefixIcon: const Icon(FeatherIcons.search),
+                  suffixIcon: _searchController.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _searchController.clear();
+                            _onSearchChanged('');
+                          },
+                          icon: const Icon(FeatherIcons.x),
+                        ),
+                ),
               ),
             ),
             Expanded(
@@ -218,124 +214,135 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   final entries = TransactionStore.instance.transactions
                       .map((t) => HistoryEntry(transaction: t))
                       .toList();
+                  if (TransactionStore.instance.isLoading && entries.isEmpty) {
+                    return const TransactionSkeleton();
+                  }
+                  if (TransactionStore.instance.loadError != null &&
+                      entries.isEmpty) {
+                    return Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              TransactionStore.instance.loadError!,
+                              textAlign: TextAlign.center,
+                              style: KharchaTypography.body,
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton(
+                              onPressed: () => unawaited(
+                                TransactionStore.instance.loadForCurrentUser(),
+                              ),
+                              child: const Text('Retry'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }
                   final filtered = _filterEntries(entries);
                   final groups = _groupedEntries(filtered);
 
                   return filtered.isEmpty
                       ? _EmptyState(hasAnyExpenses: entries.isNotEmpty)
-                      : ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-                      children: groups.map((group) {
-                        final total = group.value.fold<double>(
-                          0,
-                          (sum, e) => sum + e.transaction.amount,
-                        );
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(group.key, style: KharchaTypography.body
-                                      .copyWith(fontWeight: FontWeight.w700)),
-                                  Text(
-                                    formatRs(total),
-                                    style: KharchaTypography.caption,
+                      : CustomScrollView(
+                          slivers: groups
+                              .expand((group) {
+                                final total = group.value.fold<double>(
+                                  0,
+                                  (sum, e) => sum + e.transaction.amount,
+                                );
+                                return <Widget>[
+                                  SliverToBoxAdapter(
+                                    child: Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                        20,
+                                        14,
+                                        20,
+                                        8,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.spaceBetween,
+                                        children: [
+                                          Text(
+                                            group.key,
+                                            style: KharchaTypography.body
+                                                .copyWith(
+                                                  color: KharchaColors
+                                                      .textSecondary,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                          Text(
+                                            formatRs(total),
+                                            style: KharchaTypography.caption,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                   ),
-                                ],
-                              ),
-                            ),
-                            ...group.value.map(
-                              (entry) => Slidable(
-                                key: ValueKey(entry.transaction.id),
-                                endActionPane: ActionPane(
-                                  motion: const ScrollMotion(),
-                                  extentRatio: 0.4,
-                                  children: [
-                                    SlidableAction(
-                                      onPressed: (_) => _editEntry(entry),
-                                      backgroundColor: KharchaColors.primary,
-                                      foregroundColor: Colors.white,
-                                      icon: FeatherIcons.edit2,
-                                      label: 'Edit',
-                                      borderRadius: BorderRadius.circular(12),
+                                  SliverPadding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 20,
                                     ),
-                                    const SizedBox(width: 6),
-                                    SlidableAction(
-                                      onPressed: (_) => _deleteEntry(entry),
-                                      backgroundColor: KharchaColors.danger,
-                                      foregroundColor: Colors.white,
-                                      icon: FeatherIcons.trash2,
-                                      label: 'Delete',
-                                      borderRadius: BorderRadius.circular(12),
+                                    sliver: SliverList(
+                                      delegate: SliverChildBuilderDelegate((
+                                        context,
+                                        index,
+                                      ) {
+                                        final entry = group.value[index];
+                                        return Slidable(
+                                          key: ValueKey(entry.transaction.id),
+                                          endActionPane: ActionPane(
+                                            motion: const ScrollMotion(),
+                                            extentRatio: 0.4,
+                                            children: [
+                                              SlidableAction(
+                                                onPressed: (_) =>
+                                                    _editEntry(entry),
+                                                backgroundColor:
+                                                    KharchaColors.primary,
+                                                foregroundColor:
+                                                    KharchaColors.background,
+                                                icon: FeatherIcons.edit2,
+                                                label: 'Edit',
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              SlidableAction(
+                                                onPressed: (_) =>
+                                                    _deleteEntry(entry),
+                                                backgroundColor:
+                                                    KharchaColors.danger,
+                                                foregroundColor: Colors.white,
+                                                icon: FeatherIcons.trash2,
+                                                label: 'Delete',
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                            ],
+                                          ),
+                                          child: TransactionRow(
+                                            transaction: entry.transaction,
+                                            onTap: () => _showDetail(entry),
+                                          ),
+                                        );
+                                      }, childCount: group.value.length),
                                     ),
-                                  ],
-                                ),
-                                child: TransactionRow(
-                                  transaction: entry.transaction,
-                                  onTap: () => _showDetail(entry),
-                                ),
-                              ),
-                            ),
-                          ],
+                                  ),
+                                ];
+                              })
+                              .toList(growable: false),
                         );
-                      }).toList(),
-                    );
                 },
               ),
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _FilterPillRow extends StatelessWidget {
-  final List<String> options;
-  final String selected;
-  final ValueChanged<String> onTap;
-
-  const _FilterPillRow({
-    required this.options,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(
-      height: 34,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: options.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final option = options[index];
-          final isSelected = option == selected;
-          return InkWell(
-            onTap: () => onTap(option),
-            borderRadius: BorderRadius.circular(999),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              decoration: BoxDecoration(
-                color: isSelected ? KharchaColors.primary : KharchaColors.surface,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                option,
-                style: KharchaTypography.caption.copyWith(
-                  color: isSelected ? Colors.white : KharchaColors.textSecondary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          );
-        },
       ),
     );
   }
@@ -376,33 +383,40 @@ class _EmptyState extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(
-              FeatherIcons.inbox,
-              size: 40,
-              color: KharchaColors.textMuted,
-            ),
-            const SizedBox(height: 16),
-            Text(
-              hasAnyExpenses ? 'No expenses here' : 'No expenses yet',
-              style: KharchaTypography.title,
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              hasAnyExpenses
-                  ? 'Nothing matches this filter yet. Try a different range or type.'
-                  : "They'll show up here once Kharcha detects your first "
-                      'visit - or add one manually from the Home tab.',
-              style: KharchaTypography.caption,
-              textAlign: TextAlign.center,
-            ),
-          ],
+    return LayoutBuilder(
+      builder: (context, constraints) => SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 16),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minHeight: (constraints.maxHeight - 32)
+                .clamp(0, double.infinity)
+                .toDouble(),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              const Icon(
+                FeatherIcons.inbox,
+                size: 40,
+                color: KharchaColors.textMuted,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                hasAnyExpenses ? 'No expenses here' : 'No expenses yet',
+                style: KharchaTypography.title,
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              Text(
+                hasAnyExpenses
+                    ? 'Nothing matches your search. Try another name or amount.'
+                    : "They'll show up here once Kharcha detects your first "
+                          'visit - or add one manually from the Home tab.',
+                style: KharchaTypography.caption,
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
         ),
       ),
     );

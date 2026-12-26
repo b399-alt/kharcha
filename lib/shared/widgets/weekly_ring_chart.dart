@@ -33,7 +33,9 @@ class WeeklyRingChart extends StatelessWidget {
             child: CustomPaint(
               painter: _RingPainter(
                 fraction: fraction,
-                color: overBudget ? KharchaColors.danger : KharchaColors.primary,
+                color: overBudget
+                    ? KharchaColors.danger
+                    : KharchaColors.primary,
               ),
               child: Center(
                 child: Text(
@@ -48,7 +50,10 @@ class WeeklyRingChart extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Weekly allowance', style: KharchaTypography.caption),
+                const Text(
+                  'Weekly allowance',
+                  style: KharchaTypography.caption,
+                ),
                 const SizedBox(height: 4),
                 Text(
                   '${formatRs(spent)} of ${formatRs(allowance)}',

@@ -10,8 +10,8 @@ class SplitPerson {
   final TextEditingController amountController;
 
   SplitPerson({String name = '', String amount = ''})
-      : nameController = TextEditingController(text: name),
-        amountController = TextEditingController(text: amount);
+    : nameController = TextEditingController(text: name),
+      amountController = TextEditingController(text: amount);
 
   void dispose() {
     nameController.dispose();

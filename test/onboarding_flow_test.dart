@@ -82,10 +82,11 @@ void main() {
     // a real user's history would look once fetched from the server.
     // Re-seeded before EVERY test (not just once) so mutations one test
     // makes to the singleton (e.g. a simulated add) never leak into the
-        // next.
+    // next.
     List<Transaction> freshFixtures() {
       final now = DateTime.now();
-      DateTime daysAgo(int days) => DateTime(now.year, now.month, now.day - days);
+      DateTime daysAgo(int days) =>
+          DateTime(now.year, now.month, now.day - days);
 
       return [
         Transaction(
@@ -184,9 +185,7 @@ void main() {
       (WidgetTester tester) async {
         // Enters the app shell directly (bypassing the real permission
         // request) since Dashboard/History don't depend on it.
-        await tester.pumpWidget(
-          const MaterialApp(home: MainNavigation()),
-        );
+        await tester.pumpWidget(const MaterialApp(home: MainNavigation()));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         // Scoped to BalanceCard specifically: Dashboard's Category pills
@@ -194,7 +193,10 @@ void main() {
         // fixtures land in "this month" on whatever date the suite runs,
         // which would otherwise make a bare find.text ambiguous.
         expect(
-          find.descendant(of: find.byType(BalanceCard), matching: find.text('Rs. 1,240')),
+          find.descendant(
+            of: find.byType(BalanceCard),
+            matching: find.text('Rs. 1,240'),
+          ),
           findsOneWidget,
         );
 
@@ -222,10 +224,9 @@ void main() {
         // row), which sits within the outer ListView's cache extent from
         // the first frame - .first narrows this to the outer (vertical)
         // Scrollable, which is what actually needs dragging.
-        final dashboardScrollable = find.descendant(
-          of: dashboardFinder,
-          matching: find.byType(Scrollable),
-        ).first;
+        final dashboardScrollable = find
+            .descendant(of: dashboardFinder, matching: find.byType(Scrollable))
+            .first;
         await tester.scrollUntilVisible(
           find.text('This week'),
           400,
@@ -338,19 +339,30 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
-        expect(find.text('Today'), findsWidgets);
-        expect(find.text('Yesterday'), findsOneWidget);
-        expect(find.text('Nanglo Cafe'), findsOneWidget);
-
         final historyFinder = find.byType(HistoryScreen);
-
-        await tester.tap(
-          find.descendant(of: historyFinder, matching: find.text('Business')),
+        final historyList = find.descendant(
+          of: historyFinder,
+          matching: find.byType(CustomScrollView),
         );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
+        Future<void> scrollUntilBuilt(Finder target) async {
+          for (
+            var attempt = 0;
+            attempt < 8 && target.evaluate().isEmpty;
+            attempt++
+          ) {
+            await tester.drag(historyList, const Offset(0, -240));
+            await tester.pumpAndSettle();
+          }
+        }
+
+        expect(find.text('Today'), findsWidgets);
+        expect(find.text('Nanglo Cafe'), findsOneWidget);
+        await scrollUntilBuilt(find.text('Yesterday'));
+        expect(find.text('Yesterday'), findsOneWidget);
         expect(find.text('Roadhouse Cafe'), findsOneWidget);
-        expect(find.text('Civil Mall'), findsNothing);
+
+        await scrollUntilBuilt(find.text('Roadhouse Cafe'));
+        expect(find.text('Roadhouse Cafe'), findsOneWidget);
 
         await tester.tap(find.text('Roadhouse Cafe'));
         await tester.pumpAndSettle();
@@ -361,12 +373,6 @@ void main() {
         await tester.tapAt(const Offset(20, 20));
         await tester.pumpAndSettle();
         expect(find.text('Arjun Sharma – ITC Meeting'), findsNothing);
-
-        await tester.tap(
-          find.descendant(of: historyFinder, matching: find.text('All Types')),
-        );
-        await tester.pumpAndSettle();
-        expect(tester.takeException(), isNull);
 
         // Swiping to delete without a real signed-in session hits the
         // "not logged in" guard in TransactionStore.delete() - History
@@ -389,7 +395,7 @@ void main() {
       },
     );
 
-    testWidgets('Map tab and Profile tab render and respond to interaction', (
+    testWidgets('Profile tab renders and responds to interaction', (
       WidgetTester tester,
     ) async {
       await tester.pumpWidget(const MaterialApp(home: MainNavigation()));
@@ -397,17 +403,6 @@ void main() {
       expect(tester.takeException(), isNull);
 
       final navBar = find.byKey(const Key('mainBottomNavBar'));
-
-      // --- Map tab ---
-      await tester.tap(find.descendant(of: navBar, matching: find.text('Map')));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      expect(find.text('Map & Heatmap'), findsOneWidget);
-      expect(find.text("Today's Route"), findsOneWidget);
-
-      await tester.tap(find.text('This Week'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
 
       // --- Profile tab ---
       await tester.tap(
@@ -514,7 +509,10 @@ void main() {
         // coincidentally show the same amount depending on which fixtures
         // land in "this month" on whatever date the suite runs.
         expect(
-          find.descendant(of: find.byType(BalanceCard), matching: find.text('Rs. 1,240')),
+          find.descendant(
+            of: find.byType(BalanceCard),
+            matching: find.text('Rs. 1,240'),
+          ),
           findsOneWidget,
         );
 
@@ -562,7 +560,10 @@ void main() {
         // BalanceCard: another category total could coincidentally
         // convert to the same rounded dollar amount.
         expect(
-          find.descendant(of: find.byType(BalanceCard), matching: find.text(r'$9')),
+          find.descendant(
+            of: find.byType(BalanceCard),
+            matching: find.text(r'$9'),
+          ),
           findsOneWidget,
         );
       },

@@ -1,13 +1,70 @@
 import 'dart:convert';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../core/config/api_config.dart';
+import '../../../core/network/api_client.dart';
 import '../../../core/services/auth_token_store.dart';
 import '../../../shared/utils/date_format.dart';
 
 const quickLogActionId = 'quick_log_amount';
 const quickLogInputLabel = 'Amount in Rs.';
+
+enum QuickLogStatus {
+  saved,
+  invalidAmount,
+  invalidPayload,
+  missingSession,
+  sessionUnavailable,
+  rejected,
+  networkError,
+}
+
+class QuickLogResult {
+  const QuickLogResult(
+    this.status, {
+    this.amount,
+    this.placeName,
+    this.statusCode,
+  });
+
+  final QuickLogStatus status;
+  final double? amount;
+  final String? placeName;
+  final int? statusCode;
+}
+
+typedef QuickLogTokenReader = Future<String?> Function();
+typedef QuickLogRequest =
+    Future<http.Response> Function(
+      Uri uri,
+      Map<String, String> headers,
+      String body,
+    );
+
+double? parseQuickLogAmount(String amountText) {
+  var normalized = amountText.trim();
+  normalized = normalized.replaceFirst(
+    RegExp(r'^Rs\.?\s*', caseSensitive: false),
+    '',
+  );
+  if (!RegExp(
+    r'^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$',
+  ).hasMatch(normalized)) {
+    return null;
+  }
+
+  final amount = double.tryParse(normalized.replaceAll(',', ''));
+  if (amount == null ||
+      !amount.isFinite ||
+      amount <= 0 ||
+      amount > 1000000000000) {
+    return null;
+  }
+  return amount;
+}
 
 /// Handles the geofence-exit notification's inline "Log amount" reply when
 /// the app process has been fully killed by Android, so it has to run in a
@@ -22,7 +79,7 @@ void notificationBackgroundResponseHandler(NotificationResponse response) {
   final input = response.input;
   final payload = response.payload;
   if (input == null || payload == null) return;
-  saveQuickLogTransaction(payload, input);
+  unawaited(handleQuickLogResponse(payload, input));
 }
 
 /// Parses the geofence-exit notification's payload and posts a transaction
@@ -32,12 +89,78 @@ void notificationBackgroundResponseHandler(NotificationResponse response) {
 /// response - the JWT lives in OS-keystore-backed secure storage, which
 /// works the same either way, so there's nothing isolate-specific left to
 /// initialize here.
-Future<void> saveQuickLogTransaction(String payload, String amountText) async {
-  final amount =
-      double.tryParse(amountText.trim().replaceAll(RegExp(r'[^\d.]'), ''));
-  if (amount == null || amount <= 0) return;
+Future<void> handleQuickLogResponse(String payload, String amountText) async {
+  final result = await saveQuickLogTransaction(payload, amountText);
+  await _showResult(result);
+}
 
+Future<QuickLogResult> saveQuickLogTransaction(
+  String payload,
+  String amountText, {
+  QuickLogTokenReader? readToken,
+  QuickLogRequest? sendRequest,
+}) async {
+  final amount = parseQuickLogAmount(amountText);
+  if (amount == null) {
+    return const QuickLogResult(QuickLogStatus.invalidAmount);
+  }
   WidgetsFlutterBinding.ensureInitialized();
+
+  late final Map<String, dynamic> data;
+  final String placeName;
+  final String area;
+  final double? latitude;
+  final double? longitude;
+  final String? visitId;
+  final DateTime? leftAt;
+  try {
+    final decoded = jsonDecode(payload);
+    if (decoded is! Map<String, dynamic>) {
+      return const QuickLogResult(QuickLogStatus.invalidPayload);
+    }
+    data = decoded;
+    final decodedPlaceName = data['placeName'];
+    final decodedArea = data['area'];
+    final lat = data['lat'];
+    final lng = data['lng'];
+    final decodedVisitId = data['visitId'];
+    final decodedLeftAt = data['leftAt'];
+    if (decodedPlaceName is! String ||
+        decodedPlaceName.trim().isEmpty ||
+        decodedArea is! String ||
+        decodedArea.length > 160 ||
+        (lat != null && lat is! num) ||
+        (lng != null && lng is! num) ||
+        (decodedVisitId != null &&
+            (decodedVisitId is! String ||
+                !RegExp(
+                  r'^[A-Za-z0-9._:-]{1,80}$',
+                ).hasMatch(decodedVisitId))) ||
+        (decodedLeftAt != null &&
+            (decodedLeftAt is! String ||
+                !RegExp(r'^\d{4}-\d{2}-\d{2}T').hasMatch(decodedLeftAt) ||
+                DateTime.tryParse(decodedLeftAt)?.isUtc != true)) ||
+        (lat == null) != (lng == null)) {
+      return const QuickLogResult(QuickLogStatus.invalidPayload);
+    }
+    placeName = decodedPlaceName;
+    area = decodedArea;
+    latitude = (lat as num?)?.toDouble();
+    longitude = (lng as num?)?.toDouble();
+    visitId = decodedVisitId as String?;
+    leftAt = decodedLeftAt == null
+        ? null
+        : DateTime.tryParse(decodedLeftAt as String);
+    if (latitude != null &&
+        (latitude < -90 ||
+            latitude > 90 ||
+            longitude! < -180 ||
+            longitude > 180)) {
+      return const QuickLogResult(QuickLogStatus.invalidPayload);
+    }
+  } catch (_) {
+    return const QuickLogResult(QuickLogStatus.invalidPayload);
+  }
 
   String? token;
   try {
@@ -45,75 +168,112 @@ Future<void> saveQuickLogTransaction(String payload, String amountText) async {
     // the platform channel behind it can hang rather than fail fast in
     // some environments (e.g. a widget-test host), so this must never wait
     // forever from a background isolate with no UI to recover from a hang.
-    token = await AuthTokenStore.read().timeout(const Duration(seconds: 5));
+    token = await (readToken ?? AuthTokenStore.read).call().timeout(
+      const Duration(seconds: 5),
+    );
   } catch (_) {
-    return;
+    return const QuickLogResult(QuickLogStatus.sessionUnavailable);
   }
-  if (token == null) return;
+  if (token == null) {
+    return const QuickLogResult(QuickLogStatus.missingSession);
+  }
 
-  final data = jsonDecode(payload) as Map<String, dynamic>;
-  final now = DateTime.now();
+  final now = (leftAt ?? DateTime.now()).toLocal();
+  String expenseType = 'personal';
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    const types = ['personal', 'work', 'business', 'family'];
+    final index = prefs.getInt('kharcha_default_expense_type') ?? 0;
+    expenseType = types[index.clamp(0, types.length - 1)];
+  } catch (_) {
+    // The secure session and network path remain usable even if local prefs
+    // cannot be read; personal is the safe historical default.
+  }
 
   final body = jsonEncode({
-    'placeName': data['placeName'] as String,
-    'area': data['area'] as String,
+    'placeName': placeName,
+    'area': area,
     'category': 'other',
     'amount': amount,
     'timeStamp': formatTime12h(now),
-    'expenseType': 'personal',
+    'expenseType': expenseType,
     'paymentMethod': 'cash',
     'clientTag': null,
-    'date': now.toIso8601String(),
-    'latitude': (data['lat'] as num?)?.toDouble(),
-    'longitude': (data['lng'] as num?)?.toDouble(),
+    'date': now.toUtc().toIso8601String(),
+    'latitude': latitude,
+    'longitude': longitude,
   });
+  final headers = <String, String>{'Content-Type': 'application/json'};
+  if (visitId != null) headers['Idempotency-Key'] = 'visit-$visitId';
 
-  http.Response response;
   try {
-    response = await http
-        .post(
-          Uri.parse('${ApiConfig.baseUrl}/api/transactions'),
-          headers: {
-            'Content-Type': 'application/json',
-            'Authorization': 'Bearer $token',
-          },
-          body: body,
-        )
-        // The free-tier Render backend can take up to ~60s to wake from
-        // idle sleep - a shorter timeout here would abandon the request
-        // right as the server is finally responding, same reasoning as
-        // AuthController's network calls.
+    final response = await (sendRequest ?? _sendTransaction)
+        .call(Uri.parse('${ApiConfig.baseUrl}/api/transactions'), headers, body)
         .timeout(const Duration(seconds: 60));
-  } catch (_) {
-    // Offline/unreachable - nothing more to do from a background isolate
-    // with no visible UI to retry from.
-    return;
-  }
-  if (response.statusCode < 200 || response.statusCode >= 300) return;
-
-  // The save above is what actually matters - it's already done by this
-  // point. The confirmation notification is just feedback (there's no
-  // visible UI otherwise), so a failure or hang here (e.g. no platform
-  // channel available, notification permission revoked) must never make
-  // the save itself look like it failed.
-  try {
-    await _showConfirmation(
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      return QuickLogResult(
+        QuickLogStatus.rejected,
+        statusCode: response.statusCode,
+      );
+    }
+    return QuickLogResult(
+      QuickLogStatus.saved,
       amount: amount,
-      placeName: data['placeName'] as String,
+      placeName: placeName,
+    );
+  } catch (_) {
+    return const QuickLogResult(QuickLogStatus.networkError);
+  }
+}
+
+Future<http.Response> _sendTransaction(
+  Uri uri,
+  Map<String, String> headers,
+  String body,
+) async {
+  return ApiClient.instance
+      .post(uri, headers: headers, body: body)
+      // The free-tier Render backend can take up to ~60s to wake from idle.
+      .timeout(const Duration(seconds: 60));
+}
+
+Future<void> _showResult(QuickLogResult result) async {
+  final isSaved = result.status == QuickLogStatus.saved;
+  final title = isSaved ? 'Amount logged' : 'Amount not saved';
+  final body = switch (result.status) {
+    QuickLogStatus.saved =>
+      'Logged ${_formatRs(result.amount!)} at ${result.placeName}.',
+    QuickLogStatus.invalidAmount =>
+      'Enter a positive amount, such as 250, in the reminder.',
+    QuickLogStatus.invalidPayload =>
+      'This reminder could not be read. Open Kharcha to add the expense.',
+    QuickLogStatus.missingSession =>
+      'Open Kharcha and sign in before logging an amount.',
+    QuickLogStatus.sessionUnavailable =>
+      'Kharcha could not access your sign-in. Open the app and try again.',
+    QuickLogStatus.rejected when result.statusCode == 401 =>
+      'Your session may have expired. Open Kharcha and sign in.',
+    QuickLogStatus.rejected =>
+      'The server rejected this amount (HTTP ${result.statusCode}). Open Kharcha to retry.',
+    QuickLogStatus.networkError =>
+      "Kharcha couldn't confirm the save. Check History before retrying.",
+  };
+
+  try {
+    await _showResultNotification(
+      title: title,
+      body: body,
     ).timeout(const Duration(seconds: 5));
   } catch (_) {
     // Best-effort only.
   }
 }
 
-/// There's no visible UI to confirm the save otherwise (this can run with
-/// the app fully closed), so a second, plain notification is the only
-/// feedback the user gets that it actually worked. Uses a fresh plugin
-/// instance rather than NotificationService.instance since a background
-/// isolate can't rely on that singleton having been set up.
-Future<void> _showConfirmation({
-  required double amount,
-  required String placeName,
+/// Uses a fresh plugin instance because this callback can run in a background
+/// isolate where NotificationService's singleton is not initialized.
+Future<void> _showResultNotification({
+  required String title,
+  required String body,
 }) async {
   final plugin = FlutterLocalNotificationsPlugin();
   const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
@@ -131,8 +291,8 @@ Future<void> _showConfirmation({
 
   await plugin.show(
     id: DateTime.now().millisecondsSinceEpoch.remainder(100000),
-    title: 'Logged ${_formatRs(amount)} at $placeName',
-    body: 'Tap to open Kharcha and see it in your history.',
+    title: title,
+    body: body,
     notificationDetails: const NotificationDetails(android: androidDetails),
   );
 }

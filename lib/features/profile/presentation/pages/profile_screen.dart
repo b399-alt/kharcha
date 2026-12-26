@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/navigation/app_navigator.dart';
@@ -8,18 +9,20 @@ import '../../../../core/services/currency_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/privacy_policy.dart';
 import '../../../../shared/widgets/user_avatar.dart';
 import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
+import '../../../../core/services/notification_service.dart';
 import 'edit_profile_screen.dart';
 
 /// Must stay in step with the server's `minDwellMinutes` enum and Budget
 /// Setup's own options - this is the same stored setting, shown twice.
 const _minDwellMinuteOptions = [2, 5, 10];
 const _alertThresholdPercents = [70, 80, 90];
-const _defaultTypeOptions = ['Personal', 'Work', 'Official', 'Business'];
+const _defaultTypeOptions = ['Personal', 'Work', 'Business', 'Family'];
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -35,9 +38,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
   int _defaultTypeIndex = 0;
   bool _isSavingAlertThreshold = false;
   bool _isSavingMinDwell = false;
+  bool _isLoggingOutAll = false;
+  bool _isDeletingAccount = false;
 
-  void _cycle(int current, int length, ValueChanged<int> onChanged) {
-    onChanged((current + 1) % length);
+  @override
+  void initState() {
+    super.initState();
+    _loadLocalSettings();
+  }
+
+  Future<void> _loadLocalSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _notifications = prefs.getBool('kharcha_notifications') ?? true;
+      _wifiOnlySync = prefs.getBool('kharcha_wifi_only_sync') ?? false;
+      _showTypeToggleOnPrompt =
+          prefs.getBool('kharcha_show_prompt_type_toggle') ?? true;
+      _defaultTypeIndex = prefs.getInt('kharcha_default_expense_type') ?? 0;
+      if (_defaultTypeIndex < 0 ||
+          _defaultTypeIndex >= _defaultTypeOptions.length) {
+        _defaultTypeIndex = 0;
+      }
+    });
   }
 
   /// Reflects and drives the real watcher. This row used to be a local
@@ -57,6 +80,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
     } else {
       await GeofenceManager.instance.stop();
     }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('kharcha_location_tracking', enabled);
     if (mounted) setState(() {});
   }
 
@@ -75,8 +100,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     final currentIndex = _minDwellMinuteOptions.indexOf(user.minDwellMinutes);
-    final next = _minDwellMinuteOptions[
-        ((currentIndex < 0 ? 0 : currentIndex) + 1) % _minDwellMinuteOptions.length];
+    final next =
+        _minDwellMinuteOptions[((currentIndex < 0 ? 0 : currentIndex) + 1) %
+            _minDwellMinuteOptions.length];
 
     setState(() => _isSavingMinDwell = true);
     try {
@@ -90,7 +116,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       GeofenceManager.instance.setDwellMinutes(next);
     } on AuthException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _isSavingMinDwell = false);
     }
@@ -109,25 +137,30 @@ class _ProfileScreenState extends State<ProfileScreen> {
       return;
     }
 
-    final currentIndex = _alertThresholdPercents.indexOf(user.alertThresholdPercent);
-    final next = _alertThresholdPercents[
-        ((currentIndex < 0 ? 0 : currentIndex) + 1) % _alertThresholdPercents.length];
+    final currentIndex = _alertThresholdPercents.indexOf(
+      user.alertThresholdPercent,
+    );
+    final next =
+        _alertThresholdPercents[((currentIndex < 0 ? 0 : currentIndex) + 1) %
+            _alertThresholdPercents.length];
 
     setState(() => _isSavingAlertThreshold = true);
     try {
       await AuthController.instance.updateAlertThreshold(next);
     } on AuthException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _isSavingAlertThreshold = false);
     }
   }
 
   void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('$feature is coming soon.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('$feature is coming soon.')));
   }
 
   void _showDataInfo() {
@@ -137,10 +170,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Your data', style: KharchaTypography.title),
         content: Text(
-          'Expenses are stored on your account, so they follow you if you '
-          'sign in on another device. Your location is never shared with '
-          'third parties beyond the OpenStreetMap lookup needed to name a '
-          'place.',
+          'Expenses are stored on your account. When a stop is confirmed, '
+          'its coordinates are sent to the Kharcha server, which forwards '
+          'them over HTTPS to OpenStreetMap Nominatim to look up the place '
+          'name. If you save the expense, its place and coordinates are '
+          'stored with your account.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -192,21 +226,118 @@ class _ProfileScreenState extends State<ProfileScreen> {
     // request (e.g. the free-tier backend waking from idle sleep) looks
     // identical to the app having frozen, with nothing on screen for
     // however long the network call takes.
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Deleting all data…')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Deleting all data…')));
 
     try {
       await TransactionStore.instance.deleteAll();
     } on TransactionException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
       return;
     }
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('All saved expenses were deleted.')),
     );
+  }
+
+  Future<void> _confirmDeleteAccount() async {
+    final passwordController = TextEditingController();
+    String? passwordError;
+    String? currentPassword;
+    try {
+      currentPassword = await showDialog<String>(
+        context: context,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            backgroundColor: KharchaColors.surfaceElevated,
+            title: const Text(
+              'Delete your account?',
+              style: KharchaTypography.title,
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'This permanently deletes your account, expenses, profile, '
+                  'and signed-in sessions. This cannot be undone.',
+                  style: KharchaTypography.body.copyWith(
+                    color: KharchaColors.textSecondary,
+                    height: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: passwordController,
+                  obscureText: true,
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: 'Current password',
+                    errorText: passwordError,
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+              TextButton(
+                onPressed: () {
+                  if (passwordController.text.isEmpty) {
+                    setDialogState(
+                      () => passwordError = 'Enter your password to confirm.',
+                    );
+                    return;
+                  }
+                  Navigator.of(dialogContext).pop(passwordController.text);
+                },
+                child: const Text(
+                  'Delete account',
+                  style: TextStyle(color: KharchaColors.danger),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      passwordController.dispose();
+    }
+
+    if (currentPassword == null || !mounted) return;
+    setState(() => _isDeletingAccount = true);
+    try {
+      await AuthController.instance.deleteAccount(
+        currentPassword: currentPassword,
+      );
+      try {
+        await GeofenceManager.instance.stop();
+      } catch (error) {
+        debugPrint(
+          'Could not stop location tracking after account deletion: $error',
+        );
+      }
+      TransactionStore.instance.clear();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const SplashScreen()),
+        (route) => false,
+      );
+    } on AuthException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(error.message)));
+    } finally {
+      if (mounted) setState(() => _isDeletingAccount = false);
+    }
   }
 
   Future<void> _confirmLogOut() async {
@@ -216,8 +347,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Log out?', style: KharchaTypography.title),
         content: Text(
-          'Location tracking will stop. Your saved expenses stay on this '
-          'device and will be here when you sign back in.',
+          'Location tracking will stop. Your saved expenses remain in your '
+          'account and will be here when you sign back in.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -257,6 +388,69 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  Future<void> _confirmLogOutAllDevices() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text(
+          'Log out everywhere?',
+          style: KharchaTypography.title,
+        ),
+        content: Text(
+          'This revokes every signed-in session for your account, including '
+          'this device. You will need to sign in again.',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text(
+              'Log out everywhere',
+              style: TextStyle(color: KharchaColors.danger),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    setState(() => _isLoggingOutAll = true);
+    try {
+      await GeofenceManager.instance.stop();
+    } catch (_) {
+      // Tracking may not have been running.
+    }
+
+    String? errorMessage;
+    try {
+      await AuthController.instance.logOutAllDevices();
+    } catch (error) {
+      errorMessage = error is AuthException
+          ? error.message
+          : 'Could not confirm revocation on the server.';
+    }
+    TransactionStore.instance.clear();
+
+    if (!mounted) return;
+    Navigator.of(context).pushAndRemoveUntil(
+      MaterialPageRoute(builder: (_) => const SplashScreen()),
+      (route) => false,
+    );
+    if (errorMessage != null) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(errorMessage)));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -264,7 +458,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       body: SafeArea(
         child: ListView(
           key: const Key('profileScrollView'),
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+          padding: const EdgeInsets.fromLTRB(20, 18, 20, 36),
           children: [
             _buildHeader(),
             const SizedBox(height: 24),
@@ -275,12 +469,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 GeofenceManager.instance.isTracking,
                 _setLocationTracking,
               ),
-              _toggleRow(
-                FeatherIcons.bell,
-                'Notifications',
-                _notifications,
-                (v) => setState(() => _notifications = v),
-              ),
+              _toggleRow(FeatherIcons.bell, 'Notifications', _notifications, (
+                v,
+              ) async {
+                await NotificationService.instance.setSpendPromptsEnabled(v);
+                if (mounted) setState(() => _notifications = v);
+              }),
               _valueRow(
                 FeatherIcons.clock,
                 'Minimum time before prompt',
@@ -293,7 +487,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 FeatherIcons.wifiOff,
                 'Sync only on Wi-Fi',
                 _wifiOnlySync,
-                (v) => setState(() => _wifiOnlySync = v),
+                (v) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('kharcha_wifi_only_sync', v);
+                  if (mounted) setState(() => _wifiOnlySync = v);
+                },
               ),
             ]),
             _buildSection('BUDGET', [
@@ -302,7 +500,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 'Monthly budget',
                 (AuthController.instance.currentUser?.monthlyBudget ?? 0) == 0
                     ? 'Not set'
-                    : formatRs(AuthController.instance.currentUser!.monthlyBudget),
+                    : formatRs(
+                        AuthController.instance.currentUser!.monthlyBudget,
+                      ),
                 () async {
                   final changed = await showBudgetSetupScreen(context);
                   if (changed && mounted) setState(() {});
@@ -322,17 +522,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 FeatherIcons.tag,
                 'Default type',
                 _defaultTypeOptions[_defaultTypeIndex],
-                () => setState(() => _cycle(
-                      _defaultTypeIndex,
-                      _defaultTypeOptions.length,
-                      (v) => _defaultTypeIndex = v,
-                    )),
+                () async {
+                  final next =
+                      (_defaultTypeIndex + 1) % _defaultTypeOptions.length;
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setInt('kharcha_default_expense_type', next);
+                  if (mounted) setState(() => _defaultTypeIndex = next);
+                },
               ),
               _toggleRow(
                 FeatherIcons.toggleRight,
                 'Show type toggle on prompt',
                 _showTypeToggleOnPrompt,
-                (v) => setState(() => _showTypeToggleOnPrompt = v),
+                (v) async {
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setBool('kharcha_show_prompt_type_toggle', v);
+                  if (mounted) setState(() => _showTypeToggleOnPrompt = v);
+                },
               ),
             ]),
             _buildSection('CURRENCY', [
@@ -357,19 +563,20 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 CurrencyController.instance.currency,
                 CurrencyController.instance.autoDetectAbroad
                     ? () => ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Turn off auto-detect to choose a currency manually.',
-                            ),
+                        const SnackBar(
+                          content: Text(
+                            'Turn off auto-detect to choose a currency manually.',
                           ),
-                        )
+                        ),
+                      )
                     : () {
                         final codes = kCurrencies.keys.toList();
-                        final next = codes[(codes.indexOf(
-                                  CurrencyController.instance.currency,
-                                ) +
-                                1) %
-                            codes.length];
+                        final next =
+                            codes[(codes.indexOf(
+                                      CurrencyController.instance.currency,
+                                    ) +
+                                    1) %
+                                codes.length];
                         CurrencyController.instance.setCurrency(next);
                       },
               ),
@@ -387,6 +594,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ]),
             _buildSection('PRIVACY', [
+              _navRow(
+                FeatherIcons.shield,
+                'Privacy Policy',
+                () => openPrivacyPolicy(context),
+              ),
               _navRow(FeatherIcons.info, 'What data we store', _showDataInfo),
               _navRow(
                 FeatherIcons.trash2,
@@ -413,10 +625,23 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ]),
             _buildSection('ACCOUNT', [
+              if (AuthController.instance.currentUser != null)
+                _navRow(
+                  FeatherIcons.trash2,
+                  _isDeletingAccount ? 'Deleting account…' : 'Delete account',
+                  _isDeletingAccount ? () {} : _confirmDeleteAccount,
+                  danger: true,
+                ),
               _navRow(
                 FeatherIcons.logOut,
                 'Log out',
                 _confirmLogOut,
+                danger: true,
+              ),
+              _navRow(
+                FeatherIcons.logOut,
+                _isLoggingOutAll ? 'Revoking sessions…' : 'Log out everywhere',
+                _isLoggingOutAll ? () {} : _confirmLogOutAllDevices,
                 danger: true,
               ),
             ]),
@@ -479,13 +704,21 @@ class _ProfileScreenState extends State<ProfileScreen> {
             padding: const EdgeInsets.only(bottom: 8, left: 4),
             child: Text(title, style: KharchaTypography.tagLabel),
           ),
-          Container(
-            decoration: BoxDecoration(
-              color: KharchaColors.surface,
-              borderRadius: BorderRadius.circular(16),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            child: Column(
+              children: [
+                for (var index = 0; index < rows.length; index++) ...[
+                  if (index > 0)
+                    const Divider(
+                      height: 1,
+                      indent: 30,
+                      color: KharchaColors.outlineVariant,
+                    ),
+                  rows[index],
+                ],
+              ],
             ),
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Column(children: rows),
           ),
         ],
       ),
@@ -577,7 +810,7 @@ class _RowShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 14),
+      padding: const EdgeInsets.symmetric(vertical: 13),
       child: Row(
         children: [
           Icon(icon, size: 18, color: iconColor ?? KharchaColors.textSecondary),
@@ -602,7 +835,11 @@ class _StaticRow extends StatelessWidget {
   final String label;
   final String value;
 
-  const _StaticRow({required this.icon, required this.label, required this.value});
+  const _StaticRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
 
   @override
   Widget build(BuildContext context) {

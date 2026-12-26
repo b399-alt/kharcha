@@ -1,0 +1,11 @@
+.git
+.github
+.copilot
+.env
+**/.env
+**/node_modules
+**/build
+**/.dart_tool
+**/test
+**/*.jks
+**/*.keystore

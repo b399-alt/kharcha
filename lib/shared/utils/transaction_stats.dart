@@ -103,7 +103,8 @@ List<BadgeInfo> computeBadges(
   final streak = currentStreak(all);
   final longest = longestStreak(all);
   final thisMonthSpent = sumAmounts(transactionsInMonth(all, DateTime.now()));
-  final underBudget = monthlyBudget > 0 &&
+  final underBudget =
+      monthlyBudget > 0 &&
       thisMonthSpent > 0 &&
       thisMonthSpent <= monthlyBudget;
 

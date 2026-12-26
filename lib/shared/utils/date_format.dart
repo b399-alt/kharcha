@@ -1,6 +1,16 @@
 const kMonthNames = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
 
 bool isSameDay(DateTime a, DateTime b) {
@@ -10,7 +20,9 @@ bool isSameDay(DateTime a, DateTime b) {
 String groupLabelForDate(DateTime date) {
   final now = DateTime.now();
   if (isSameDay(date, now)) return 'Today';
-  if (isSameDay(date, now.subtract(const Duration(days: 1)))) return 'Yesterday';
+  if (isSameDay(date, now.subtract(const Duration(days: 1)))) {
+    return 'Yesterday';
+  }
   return '${kMonthNames[date.month - 1]} ${date.day}';
 }
 

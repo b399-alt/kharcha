@@ -1,4 +1,6 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:image_picker/image_picker.dart';
 
 /// Opens the system photo picker (gallery only - no camera permission
@@ -11,14 +13,21 @@ Future<String?> pickAndEncodePhoto() async {
     // Small + compressed on purpose - this ends up base64-encoded and
     // stored directly on the user document (see server/models/User.js),
     // not in separate file storage, so it needs to stay small.
-    maxWidth: 300,
-    maxHeight: 300,
-    imageQuality: 70,
+    maxWidth: 600,
+    maxHeight: 600,
+    imageQuality: 85,
   );
   if (file == null) return null;
 
-  final bytes = await file.readAsBytes();
-  final ext = file.path.split('.').last.toLowerCase();
-  final mime = ext == 'png' ? 'image/png' : 'image/jpeg';
+  final original = await file.readAsBytes();
+  const useWebp = !kIsWeb;
+  final bytes = await FlutterImageCompress.compressWithList(
+    original,
+    minWidth: 300,
+    minHeight: 300,
+    quality: 78,
+    format: useWebp ? CompressFormat.webp : CompressFormat.jpeg,
+  );
+  const mime = useWebp ? 'image/webp' : 'image/jpeg';
   return 'data:$mime;base64,${base64Encode(bytes)}';
 }

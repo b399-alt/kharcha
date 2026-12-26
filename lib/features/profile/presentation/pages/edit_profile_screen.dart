@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
@@ -7,9 +9,9 @@ import '../../../../shared/widgets/auth_text_field.dart';
 import '../../../../shared/widgets/avatar_picker.dart';
 
 Future<void> showEditProfileScreen(BuildContext context) {
-  return Navigator.of(context).push(
-    MaterialPageRoute(builder: (context) => const EditProfileScreen()),
-  );
+  return Navigator.of(
+    context,
+  ).push(MaterialPageRoute(builder: (context) => const EditProfileScreen()));
 }
 
 class EditProfileScreen extends StatefulWidget {
@@ -20,8 +22,9 @@ class EditProfileScreen extends StatefulWidget {
 }
 
 class _EditProfileScreenState extends State<EditProfileScreen> {
-  late final _nameController =
-      TextEditingController(text: AuthController.instance.currentUser?.name ?? '');
+  late final _nameController = TextEditingController(
+    text: AuthController.instance.currentUser?.name ?? '',
+  );
   final _currentPasswordController = TextEditingController();
   final _newPasswordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
@@ -44,12 +47,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     try {
       await AuthController.instance.updatePhoto(photoBase64);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Profile photo updated.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Profile photo updated.')));
     } on AuthException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _isSavingPhoto = false);
     }
@@ -58,9 +63,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   Future<void> _saveName() async {
     final name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Name cannot be empty.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Name cannot be empty.')));
       return;
     }
 
@@ -68,12 +73,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     try {
       await AuthController.instance.updateProfile(name: name);
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Name updated.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Name updated.')));
     } on AuthException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _isSavingName = false);
     }
@@ -90,15 +97,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       );
       return;
     }
-    if (newPassword.length < 6) {
+    if (newPassword.length < 12) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('New password must be at least 6 characters.')),
+        const SnackBar(
+          content: Text('New password must be at least 12 characters.'),
+        ),
+      );
+      return;
+    }
+    if (utf8.encode(newPassword).length > 256) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('New password must be no more than 256 bytes.'),
+        ),
       );
       return;
     }
     if (newPassword != confirm) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text("New password and confirmation don't match.")),
+        const SnackBar(
+          content: Text("New password and confirmation don't match."),
+        ),
       );
       return;
     }
@@ -113,12 +132,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       _currentPasswordController.clear();
       _newPasswordController.clear();
       _confirmPasswordController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Password changed.')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Password changed.')));
     } on AuthException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
       if (mounted) setState(() => _isSavingPassword = false);
     }
@@ -155,7 +176,10 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                         alignment: Alignment.center,
                         children: [
                           AvatarPicker(
-                            photoBase64: AuthController.instance.currentUser?.photoBase64,
+                            photoBase64: AuthController
+                                .instance
+                                .currentUser
+                                ?.photoBase64,
                             onChanged: _onPhotoChanged,
                             size: 96,
                           ),
@@ -189,7 +213,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Text('Save name'),
                       ),
@@ -223,7 +249,9 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                             ? const SizedBox(
                                 width: 18,
                                 height: 18,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
                               )
                             : const Text('Change password'),
                       ),

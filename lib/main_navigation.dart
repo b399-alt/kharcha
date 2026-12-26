@@ -1,13 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'core/constants/colors.dart';
 import 'core/constants/typography.dart';
 import 'core/navigation/app_navigator.dart';
 import 'core/services/currency_service.dart';
+import 'core/services/transaction_store.dart';
 import 'features/dashboard/presentation/pages/dashboard_screen.dart';
 import 'features/geofence/data/geofence_manager.dart';
 import 'features/history/presentation/pages/history_screen.dart';
-import 'features/map_heatmap/presentation/pages/map_screen.dart';
 import 'features/profile/presentation/pages/profile_screen.dart';
 
 class MainNavigation extends StatefulWidget {
@@ -17,7 +19,8 @@ class MainNavigation extends StatefulWidget {
   State<MainNavigation> createState() => _MainNavigationState();
 }
 
-class _MainNavigationState extends State<MainNavigation> {
+class _MainNavigationState extends State<MainNavigation>
+    with WidgetsBindingObserver {
   int _selectedIndex = 0;
   // Tracks tabs in visit order so the Android back gesture/button steps
   // back through actual navigation history (e.g. Home -> History -> Profile,
@@ -29,6 +32,7 @@ class _MainNavigationState extends State<MainNavigation> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // If a notification tap is what launched the app, this is the first
     // point where there's actually somewhere to show the Spend Prompt -
     // GeofenceManager.start() runs back on Splash, before any of this
@@ -38,6 +42,20 @@ class _MainNavigationState extends State<MainNavigation> {
       if (!mounted) return;
       GeofenceManager.instance.flushPendingLaunchTap(appNavigatorKey);
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        TransactionStore.instance.isLoaded) {
+      unawaited(TransactionStore.instance.loadForCurrentUser());
+    }
   }
 
   void _selectTab(int index) {
@@ -50,7 +68,7 @@ class _MainNavigationState extends State<MainNavigation> {
     });
   }
 
-  void _goToHistory() => _selectTab(2);
+  void _goToHistory() => _selectTab(1);
 
   /// Returns true if it handled the back navigation itself (stepped to the
   /// previous tab); false means there's nowhere left to go, so the system
@@ -94,8 +112,6 @@ class _MainNavigationState extends State<MainNavigation> {
     final pages = [
       DashboardScreen(onSeeAllTransactions: _goToHistory),
       // ignore: prefer_const_constructors
-      MapScreen(),
-      // ignore: prefer_const_constructors
       HistoryScreen(),
       // ignore: prefer_const_constructors
       ProfileScreen(),
@@ -106,13 +122,10 @@ class _MainNavigationState extends State<MainNavigation> {
       body: IndexedStack(index: _selectedIndex, children: pages),
       bottomNavigationBar: Container(
         key: const Key('mainBottomNavBar'),
-        decoration: const BoxDecoration(
-          color: KharchaColors.surface,
-          border: Border(top: BorderSide(color: KharchaColors.border)),
-        ),
+        decoration: const BoxDecoration(color: KharchaColors.background),
         child: SafeArea(
           child: SizedBox(
-            height: 60,
+            height: 72,
             child: Row(
               children: [
                 _NavItem(
@@ -122,22 +135,16 @@ class _MainNavigationState extends State<MainNavigation> {
                   onTap: () => _selectTab(0),
                 ),
                 _NavItem(
-                  icon: FeatherIcons.map,
-                  label: 'Map',
+                  icon: FeatherIcons.list,
+                  label: 'History',
                   selected: _selectedIndex == 1,
                   onTap: () => _selectTab(1),
                 ),
                 _NavItem(
-                  icon: FeatherIcons.list,
-                  label: 'History',
-                  selected: _selectedIndex == 2,
-                  onTap: () => _selectTab(2),
-                ),
-                _NavItem(
                   icon: FeatherIcons.user,
                   label: 'Profile',
-                  selected: _selectedIndex == 3,
-                  onTap: () => _selectTab(3),
+                  selected: _selectedIndex == 2,
+                  onTap: () => _selectTab(2),
                 ),
               ],
             ),
@@ -165,21 +172,42 @@ class _NavItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final color = selected ? KharchaColors.primary : KharchaColors.textMuted;
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: KharchaTypography.caption.copyWith(
-                color: color,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 220),
+                curve: Curves.easeOutCubic,
+                width: selected ? 28 : 0,
+                height: 2,
+                margin: const EdgeInsets.only(bottom: 3),
+                decoration: BoxDecoration(
+                  color: KharchaColors.primary,
+                  borderRadius: BorderRadius.circular(99),
+                ),
               ),
-            ),
-          ],
+              AnimatedScale(
+                scale: selected ? 1 : 0.94,
+                duration: const Duration(milliseconds: 180),
+                child: Icon(icon, size: 19, color: color),
+              ),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                style: KharchaTypography.caption.copyWith(
+                  color: color,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

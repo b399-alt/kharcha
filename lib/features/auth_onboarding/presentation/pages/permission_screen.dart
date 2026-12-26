@@ -4,18 +4,29 @@ import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/location_permission_service.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../../main_navigation.dart';
 import '../../../geofence/data/geofence_manager.dart';
 
 class PermissionScreen extends StatefulWidget {
-  const PermissionScreen({super.key});
+  final LocationPermissionService? permissionService;
+  final Future<void> Function()? onStartTracking;
+  final VoidCallback? onCompleted;
+
+  const PermissionScreen({
+    super.key,
+    this.permissionService,
+    this.onStartTracking,
+    this.onCompleted,
+  });
 
   @override
   State<PermissionScreen> createState() => _PermissionScreenState();
 }
 
 class _PermissionScreenState extends State<PermissionScreen> {
-  final _locationPermissionService = LocationPermissionService();
+  late final LocationPermissionService _locationPermissionService =
+      widget.permissionService ?? LocationPermissionService();
   bool _isRequesting = false;
 
   void _showHowItWorks(BuildContext context) {
@@ -78,38 +89,77 @@ class _PermissionScreenState extends State<PermissionScreen> {
     );
   }
 
-  /// "While using the app" is not enough for Kharcha to do the one thing
-  /// it exists to do - notice you left a shop while your phone is in your
-  /// pocket. Android needs "Allow all the time" for that, and it is a
-  /// separate grant that has to be asked for after the basic one.
+  /// Shows the prominent in-app disclosure required by Google Play BEFORE
+  /// triggering Android's background location permission request.
   ///
-  /// Never blocks the flow: if the user says no, tracking still runs while
-  /// the app is open and manual logging is unaffected - they just get told
-  /// plainly what they'll miss, instead of the app claiming "Tracking on"
-  /// and then never nudging them.
-  Future<void> _ensureBackgroundPermission() async {
-    if (await _locationPermissionService.hasBackgroundPermission()) return;
-    if (!mounted) return;
+  /// Returns true only when the user explicitly agrees to continue.
+  Future<bool> _showBackgroundLocationDisclosure() async {
+    final agreed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text(
+          'Background location disclosure',
+          style: KharchaTypography.title,
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            'Kharcha collects location data in the background even when the '
+            'app is closed or not in use.\n\n'
+            'Why we need it:\n'
+            'To detect when you stop at a place (such as a café or shop) and '
+            'then leave it, so Kharcha can send you a single spend-prompt '
+            'notification.\n\n'
+            'How your data is handled:\n'
+            '• Live location readings are evaluated on your device to detect '
+            'stops and departures.\n'
+            '• Only the coordinates of a confirmed stop are sent through the '
+            'Kharcha server to OpenStreetMap Nominatim to look up a place '
+            'name.\n'
+            '• Coordinates are stored only if you choose to save a detected '
+            'expense.\n'
+            '• You can turn location tracking off at any time in Profile or '
+            'add expenses manually.\n\n'
+            'Tap Continue to proceed to Android’s background location '
+            'permission prompt (on Android 11 and newer, choose "Allow all '
+            'the time" in system settings).',
+            style: KharchaTypography.body.copyWith(
+              color: KharchaColors.textSecondary,
+              height: 1.5,
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Not now'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Continue'),
+          ),
+        ],
+      ),
+    );
+    return agreed ?? false;
+  }
 
-    final granted =
-        await _locationPermissionService.requestBackgroundPermission();
-    if (granted || !mounted) return;
-
-    // Android 11+ won't grant this from an in-app dialog at all, so the
-    // only honest next step is pointing at the settings page.
+  Future<void> _showBackgroundSettingsDialog() async {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         backgroundColor: KharchaColors.surfaceElevated,
-        title: const Text('Allow location all the time?',
-            style: KharchaTypography.title),
+        title: const Text(
+          'Background location is off',
+          style: KharchaTypography.title,
+        ),
         content: Text(
-          'Kharcha only spots your spending when it can check your '
-          'location with the app closed. Right now it can only do that '
-          'while the app is open, so you may not get a nudge after you '
-          'leave a shop.\n\n'
-          'To fix it, open settings and set Location to "Allow all the '
-          'time".',
+          'Android has disabled background location requests for Kharcha. '
+          'Spend prompts will only work while the app is open, and you can '
+          'still add expenses manually.\n\n'
+          'To enable background reminders later, open system settings and '
+          'set Location to "Allow all the time".',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -132,6 +182,85 @@ class _PermissionScreenState extends State<PermissionScreen> {
     );
   }
 
+  /// "While using the app" is not enough for Kharcha to detect a visit
+  /// departure while the phone is in your pocket. Android requires a
+  /// separate "Allow all the time" grant after foreground permission is
+  /// granted, and Google Play requires a prominent disclosure BEFORE
+  /// requesting it.
+  ///
+  /// Never blocks the rest of the app: declining the disclosure or denying
+  /// OS permission still lets the user continue and log expenses manually.
+  Future<void> _ensureBackgroundPermission() async {
+    if (await _locationPermissionService.hasBackgroundPermission()) return;
+    if (!mounted) return;
+
+    final agreed = await _showBackgroundLocationDisclosure();
+    if (!agreed || !mounted) return;
+
+    final result = await _locationPermissionService
+        .requestBackgroundPermission();
+    if (result == BackgroundLocationResult.granted || !mounted) return;
+
+    if (result == BackgroundLocationResult.permanentlyDenied) {
+      await _showBackgroundSettingsDialog();
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Background location was not enabled. Spend prompts may only work '
+          'while Kharcha is open. You can enable it later in Settings.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showNotificationsDisabledDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        backgroundColor: KharchaColors.surfaceElevated,
+        title: const Text(
+          'Turn on notifications?',
+          style: KharchaTypography.title,
+        ),
+        content: Text(
+          'Location tracking is on, but Android notifications are disabled. '
+          'Kharcha cannot show a spend prompt after you leave a place until '
+          'notifications are allowed in settings.',
+          style: KharchaTypography.body.copyWith(
+            color: KharchaColors.textSecondary,
+            height: 1.5,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Continue'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(dialogContext).pop();
+              _locationPermissionService.openSettings();
+            },
+            child: const Text('Open settings'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _finish() {
+    if (widget.onCompleted != null) {
+      widget.onCompleted!();
+      return;
+    }
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const MainNavigation()),
+    );
+  }
+
   Future<void> _onAllow() async {
     setState(() => _isRequesting = true);
     final result = await _locationPermissionService.checkAndRequest();
@@ -141,9 +270,12 @@ class _PermissionScreenState extends State<PermissionScreen> {
       case LocationPermissionResult.granted:
         await _ensureBackgroundPermission();
         if (!mounted) return;
-        await _locationPermissionService.requestIgnoreBatteryOptimizations();
         try {
-          await GeofenceManager.instance.start(appNavigatorKey);
+          if (widget.onStartTracking != null) {
+            await widget.onStartTracking!();
+          } else {
+            await GeofenceManager.instance.start(appNavigatorKey);
+          }
         } catch (e) {
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
@@ -157,9 +289,17 @@ class _PermissionScreenState extends State<PermissionScreen> {
           }
         }
         if (!mounted) return;
-        Navigator.of(context).pushReplacement(
-          MaterialPageRoute(builder: (_) => const MainNavigation()),
-        );
+        try {
+          if (widget.onStartTracking == null &&
+              !await NotificationService.instance.notificationsEnabled &&
+              mounted) {
+            await _showNotificationsDisabledDialog();
+          }
+        } catch (error) {
+          debugPrint('Could not check notification permission: $error');
+        }
+        if (!mounted) return;
+        _finish();
         return;
       case LocationPermissionResult.serviceDisabled:
         setState(() => _isRequesting = false);
@@ -219,10 +359,7 @@ class _PermissionScreenState extends State<PermissionScreen> {
                 ),
               ),
               const SizedBox(height: 24),
-              const Text(
-                'One permission needed',
-                style: KharchaTypography.titleLarge,
-              ),
+              const Text('Location setup', style: KharchaTypography.titleLarge),
               const SizedBox(height: 12),
               Text(
                 'When you leave a shop, we send you a nudge. That\'s it — '
@@ -236,17 +373,19 @@ class _PermissionScreenState extends State<PermissionScreen> {
               const SizedBox(height: 32),
               const _PermissionPoint(
                 icon: FeatherIcons.volume1,
-                text: 'Runs quietly in the background',
+                text:
+                    'Background reminders depend on Android permissions and battery settings',
               ),
               const SizedBox(height: 16),
               const _PermissionPoint(
                 icon: FeatherIcons.lock,
-                text: 'Your location is never shared',
+                text:
+                    'A confirmed stop’s coordinates go via Kharcha to OpenStreetMap Nominatim to name the place',
               ),
               const SizedBox(height: 16),
               const _PermissionPoint(
                 icon: FeatherIcons.wifiOff,
-                text: 'Works offline, syncs when connected',
+                text: 'You can still add expenses manually',
               ),
               const Spacer(),
               Center(
@@ -270,6 +409,13 @@ class _PermissionScreenState extends State<PermissionScreen> {
                           ),
                         )
                       : const Text('Allow Location Access'),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Center(
+                child: TextButton(
+                  onPressed: _isRequesting ? null : _finish,
+                  child: const Text("Not now — I'll add expenses manually"),
                 ),
               ),
             ],

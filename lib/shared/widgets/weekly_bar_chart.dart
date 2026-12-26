@@ -20,8 +20,9 @@ class WeeklyBarChart extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.end,
         children: points.map((point) {
-          final heightFraction =
-              maxAmount == 0 ? 0.0 : point.amount / maxAmount;
+          final heightFraction = maxAmount == 0
+              ? 0.0
+              : point.amount / maxAmount;
           return Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 4),
@@ -46,8 +47,9 @@ class WeeklyBarChart extends StatelessWidget {
                       color: point.isToday
                           ? KharchaColors.textPrimary
                           : KharchaColors.textSecondary,
-                      fontWeight:
-                          point.isToday ? FontWeight.w700 : FontWeight.w400,
+                      fontWeight: point.isToday
+                          ? FontWeight.w700
+                          : FontWeight.w400,
                     ),
                   ),
                 ],

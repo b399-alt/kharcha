@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/location_permission_service.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../../main_navigation.dart';
 import '../../../geofence/data/geofence_manager.dart';
@@ -22,6 +24,7 @@ class _SplashScreenState extends State<SplashScreen>
   late final AnimationController _pulseController;
   late final Animation<double> _pulseAnimation;
   bool _checkingSession = false;
+  bool _notificationsDisabledOnResume = false;
 
   @override
   void initState() {
@@ -62,9 +65,26 @@ class _SplashScreenState extends State<SplashScreen>
     await minSplash;
     if (!mounted) return;
 
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => destination),
-    );
+    Navigator.of(
+      context,
+    ).pushReplacement(MaterialPageRoute(builder: (_) => destination));
+    if (_notificationsDisabledOnResume) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final destinationContext = appNavigatorKey.currentContext;
+        if (destinationContext == null) return;
+        ScaffoldMessenger.of(destinationContext).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Notifications are off, so spend prompts cannot appear.',
+            ),
+            action: SnackBarAction(
+              label: 'Settings',
+              onPressed: () => LocationPermissionService().openSettings(),
+            ),
+          ),
+        );
+      });
+    }
   }
 
   /// Returning users with an already-granted permission skip the
@@ -81,17 +101,25 @@ class _SplashScreenState extends State<SplashScreen>
     final alreadyGranted = await locationPermissionService.isAlreadyGranted();
     if (!alreadyGranted) return const PermissionScreen();
 
-    // Covers existing installs that granted location access before this
-    // request existed - it only ever prompts once (Android remembers the
-    // choice), so this is a no-op for anyone who's already answered it.
-    await locationPermissionService.requestIgnoreBatteryOptimizations();
-
     try {
-      await GeofenceManager.instance.start(appNavigatorKey);
-    } catch (_) {
+      final prefs = await SharedPreferences.getInstance();
+      final trackingEnabled =
+          prefs.getBool('kharcha_location_tracking') ?? true;
+      if (trackingEnabled) {
+        await GeofenceManager.instance.start(appNavigatorKey);
+      }
+    } catch (error) {
+      debugPrint('Could not resume background tracking: $error');
       // Non-fatal - the app is still fully usable without active
       // geofencing this session (manual logging still works), same
       // graceful handling as PermissionScreen's own "Allow" flow.
+    }
+
+    try {
+      _notificationsDisabledOnResume =
+          !await NotificationService.instance.notificationsEnabled;
+    } catch (error) {
+      debugPrint('Could not check notification permission: $error');
     }
     return const MainNavigation();
   }

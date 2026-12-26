@@ -20,22 +20,29 @@ class UserAvatar extends StatelessWidget {
   });
 
   static String _initialsFor(String name) {
-    final parts =
-        name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final parts = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((p) => p.isNotEmpty)
+        .toList();
     if (parts.isEmpty) return '?';
     if (parts.length == 1) return parts.first.substring(0, 1).toUpperCase();
-    return (parts.first.substring(0, 1) + parts.last.substring(0, 1)).toUpperCase();
+    return (parts.first.substring(0, 1) + parts.last.substring(0, 1))
+        .toUpperCase();
   }
 
   static Uint8List _decodePhoto(String dataUri) {
     final commaIndex = dataUri.indexOf(',');
-    final base64Part = commaIndex == -1 ? dataUri : dataUri.substring(commaIndex + 1);
+    final base64Part = commaIndex == -1
+        ? dataUri
+        : dataUri.substring(commaIndex + 1);
     return base64Decode(base64Part);
   }
 
   @override
   Widget build(BuildContext context) {
     final photo = photoBase64;
+    final cacheSize = (size * MediaQuery.devicePixelRatioOf(context)).round();
     return Container(
       width: size,
       height: size,
@@ -60,6 +67,18 @@ class UserAvatar extends StatelessWidget {
                 width: size,
                 height: size,
                 fit: BoxFit.cover,
+                cacheWidth: cacheSize,
+                cacheHeight: cacheSize,
+                gaplessPlayback: true,
+                errorBuilder: (context, error, stackTrace) => Text(
+                  _initialsFor(name),
+                  style: TextStyle(
+                    fontFamily: KharchaTypography.fontFamily,
+                    fontSize: size * 0.34,
+                    fontWeight: FontWeight.w700,
+                    color: Colors.white,
+                  ),
+                ),
               ),
             ),
     );

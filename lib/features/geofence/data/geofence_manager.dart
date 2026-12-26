@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:uuid/uuid.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/notification_service.dart';
 import '../../../core/services/osm_geocoding_service.dart';
@@ -68,21 +69,20 @@ class GeofenceManager {
   }
 
   Future<void> start(GlobalKey<NavigatorState> navigatorKey) async {
-    _detector.dwellThreshold =
-        Duration(minutes: AuthController.instance.currentUser?.minDwellMinutes ?? 5);
+    _detector.dwellThreshold = Duration(
+      minutes: AuthController.instance.currentUser?.minDwellMinutes ?? 5,
+    );
 
     await NotificationService.instance.init(
-      onNotificationTapped: (payload) => _handleNotificationTap(
-        payload,
-        navigatorKey,
-      ),
+      onNotificationTapped: (payload) =>
+          _handleNotificationTap(payload, navigatorKey),
     );
 
     // If the app was launched by tapping a spend prompt (rather than the
     // launcher icon), that tap is only ever reported here - the normal tap
     // callback above is not invoked for it. See [flushPendingLaunchTap].
-    _pendingLaunchPayload ??=
-        await NotificationService.instance.consumeLaunchPayload();
+    _pendingLaunchPayload ??= await NotificationService.instance
+        .consumeLaunchPayload();
 
     // Idempotent: Splash restarts tracking on every cold launch, and the
     // Permission screen starts it after a fresh grant - whichever runs
@@ -93,14 +93,16 @@ class GeofenceManager {
     _detector.reset();
 
     _positionSubscription =
-        Geolocator.getPositionStream(locationSettings: _locationSettings())
-            .listen(
-      _onPosition,
-      // A transient stream error (a dropped GPS fix, location briefly
-      // switched off) must not tear tracking down permanently.
-      onError: (Object error) => debugPrint('Location stream error: $error'),
-      cancelOnError: false,
-    );
+        Geolocator.getPositionStream(
+          locationSettings: _locationSettings(),
+        ).listen(
+          _onPosition,
+          // A transient stream error (a dropped GPS fix, location briefly
+          // switched off) must not tear tracking down permanently.
+          onError: (Object error) =>
+              debugPrint('Location stream error: $error'),
+          cancelOnError: false,
+        );
   }
 
   LocationSettings _locationSettings() {
@@ -157,7 +159,11 @@ class GeofenceManager {
     // watching for the next stop, so a failure in anything below (reverse
     // geocoding, notifying) can never leave the app stuck only ever
     // detecting this one place.
-    unawaited(_handleExit(exit));
+    unawaited(
+      _handleExit(exit).catchError((Object error, StackTrace stackTrace) {
+        debugPrint('Failed to show spend prompt after leaving a place: $error');
+      }),
+    );
   }
 
   Future<void> _handleExit(ConfirmedExit visit) async {
@@ -172,15 +178,18 @@ class GeofenceManager {
       lng: visit.lng,
     );
 
-    final placeName = resolved?.placeName ??
+    final placeName =
+        resolved?.placeName ??
         'Location near ${visit.lat.toStringAsFixed(4)}, '
             '${visit.lng.toStringAsFixed(4)}';
     final area = resolved?.area ?? 'Reverse geocoding unavailable right now';
 
     final payload = jsonEncode({
+      'visitId': visit.enteredAt.microsecondsSinceEpoch.toString(),
       'lat': visit.lat,
       'lng': visit.lng,
       'visitMinutes': visitMinutes,
+      'leftAt': visit.leftAt.toUtc().toIso8601String(),
       'placeName': placeName,
       'area': area,
     });
@@ -224,6 +233,8 @@ class GeofenceManager {
     if (lat == null || lng == null) return;
 
     final place = VisitedPlace(
+      visitId: data['visitId'] as String?,
+      leftAt: DateTime.tryParse(data['leftAt'] as String? ?? '')?.toLocal(),
       placeName: data['placeName'] as String? ?? 'Unknown place',
       area: data['area'] as String? ?? '',
       category: 'other',
@@ -241,19 +252,22 @@ class GeofenceManager {
 
   Future<void> _saveResult(SpendPromptResult result, VisitedPlace place) async {
     final now = DateTime.now();
+    final occurredAt = place.leftAt ?? now;
     try {
       await TransactionStore.instance.add(
         Transaction(
-          id: now.millisecondsSinceEpoch.toString(),
+          id: place.visitId == null
+              ? const Uuid().v4()
+              : 'visit-${place.visitId}',
           placeName: place.placeName,
           area: place.area,
           category: place.category,
           amount: result.amount,
-          timeStamp: formatTime12h(now),
+          timeStamp: formatTime12h(occurredAt),
           expenseType: result.expenseType,
           paymentMethod: result.paymentMethod,
           clientTag: result.clientTag,
-          date: now,
+          date: occurredAt,
           latitude: place.latitude,
           longitude: place.longitude,
         ),
@@ -266,4 +280,3 @@ class GeofenceManager {
     }
   }
 }
-

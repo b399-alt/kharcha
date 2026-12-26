@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 import 'colors.dart';
 
 class KharchaTypography {
-  static const String bodyFont = 'Hanken Grotesk';
-  static const String monoFont = 'JetBrains Mono';
+  static const String bodyFont = 'sans-serif';
+  static const String monoFont = 'sans-serif';
 
   static const TextStyle headlineLg = TextStyle(
     fontFamily: bodyFont,
@@ -49,29 +49,31 @@ class KharchaTypography {
 
   static const TextStyle labelSm = TextStyle(
     fontFamily: monoFont,
-    fontSize: 12,
-    height: 16 / 12,
-    letterSpacing: 0.05 * 12,
+    fontSize: 13,
+    height: 18 / 13,
+    letterSpacing: 0.04 * 13,
     fontWeight: FontWeight.w500,
     color: KharchaColors.primary,
+    fontFeatures: [FontFeature.slashedZero()],
   );
 
   // --- Original design-system typography: everything except Login/SignUp
   // is built against this exact naming and the 'Inter' font (restored
   // verbatim from the initial commit), not derived from the newer
   // headline*/body*/label* tokens above.
-  static const String fontFamily = 'Inter';
+  static const String fontFamily = 'sans-serif';
 
   static const TextStyle displayAmount = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 40,
-    fontWeight: FontWeight.w800,
+    fontSize: 42,
+    fontWeight: FontWeight.w700,
     color: KharchaColors.textPrimary,
+    fontFeatures: [FontFeature.tabularFigures()],
   );
 
   static const TextStyle titleLarge = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 28,
+    fontSize: 30,
     fontWeight: FontWeight.w700,
     color: KharchaColors.textPrimary,
   );
@@ -85,23 +87,23 @@ class KharchaTypography {
 
   static const TextStyle body = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 14,
-    fontWeight: FontWeight.w400,
+    fontSize: 15,
+    fontWeight: FontWeight.w500,
     color: KharchaColors.textPrimary,
   );
 
   static const TextStyle caption = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 12,
-    fontWeight: FontWeight.w400,
+    fontSize: 13,
+    fontWeight: FontWeight.w500,
     color: KharchaColors.textSecondary,
   );
 
   static const TextStyle tagLabel = TextStyle(
     fontFamily: fontFamily,
-    fontSize: 11,
+    fontSize: 13,
     fontWeight: FontWeight.w600,
     color: KharchaColors.textSecondary,
-    letterSpacing: 0.5,
+    letterSpacing: 0.3,
   );
 }

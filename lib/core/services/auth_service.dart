@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../config/api_config.dart';
+import '../network/api_client.dart';
 import 'auth_token_store.dart';
 
 class AuthUser {
@@ -33,7 +34,8 @@ class AuthUser {
       name: json['name'] as String,
       email: json['email'] as String,
       monthlyBudget: (json['monthlyBudget'] as num?)?.toDouble() ?? 0,
-      alertThresholdPercent: (json['alertThresholdPercent'] as num?)?.toInt() ?? 80,
+      alertThresholdPercent:
+          (json['alertThresholdPercent'] as num?)?.toInt() ?? 80,
       alertWhenExceeded: json['alertWhenExceeded'] as bool? ?? true,
       minDwellMinutes: (json['minDwellMinutes'] as num?)?.toInt() ?? 5,
       photoBase64: json['photoBase64'] as String?,
@@ -67,16 +69,17 @@ class AuthController extends ChangeNotifier {
       // implementation in a plain widget-test environment and can hang
       // rather than fail fast, so this needs its own timeout - not just
       // the network call below.
-      final token = await AuthTokenStore.read().timeout(const Duration(seconds: 2));
-      if (token == null) return false;
+      final session = await AuthTokenStore.readSession().timeout(
+        const Duration(seconds: 2),
+      );
+      if (session == null) return false;
 
-      final response = await http.get(
-        Uri.parse('${ApiConfig.baseUrl}/api/auth/me'),
-        headers: {'Authorization': 'Bearer $token'},
-      ).timeout(const Duration(seconds: 60));
+      final response = await ApiClient.instance
+          .get(Uri.parse('${ApiConfig.baseUrl}/api/auth/me'))
+          .timeout(const Duration(seconds: 60));
 
       if (response.statusCode != 200) {
-        await AuthTokenStore.delete();
+        if (response.statusCode == 401) await AuthTokenStore.delete();
         return false;
       }
 
@@ -92,10 +95,8 @@ class AuthController extends ChangeNotifier {
     }
   }
 
-  /// [photoBase64] is uploaded in a second call right after the account is
-  /// created (the signup endpoint itself only takes name/email/password/
-  /// budget) - if that second call fails, the account still exists and
-  /// signup does not throw, since the photo is optional and skippable.
+  /// Signup intentionally returns a non-enumerating response without
+  /// creating a session; the user signs in afterward.
   Future<void> signUp({
     required String name,
     required String email,
@@ -103,20 +104,83 @@ class AuthController extends ChangeNotifier {
     double monthlyBudget = 0,
     String? photoBase64,
   }) async {
-    await _authRequest('/api/auth/signup', {
-      'name': name,
-      'email': email,
-      'password': password,
-      'monthlyBudget': monthlyBudget,
-    });
+    final http.Response response;
+    try {
+      response = await ApiClient.instance
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/auth/signup'),
+            headers: const {'Content-Type': 'application/json'},
+            authenticated: false,
+            body: jsonEncode({
+              'name': name,
+              'email': email,
+              'password': password,
+              'monthlyBudget': monthlyBudget,
+              'photoBase64': photoBase64,
+            }),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Check your internet connection and try again.',
+      );
+    }
 
-    if (photoBase64 != null) {
-      try {
-        await updatePhoto(photoBase64);
-      } catch (_) {
-        // Non-fatal - the account exists either way; the user can add a
-        // photo later from Edit Profile.
-      }
+    final decoded = _decodeResponse(response);
+    if (response.statusCode >= 400) {
+      throw AuthException(
+        decoded['error'] as String? ?? 'Something went wrong.',
+      );
+    }
+  }
+
+  Future<void> requestPasswordReset({required String email}) async {
+    final http.Response response;
+    try {
+      response = await ApiClient.instance
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/auth/forgot-password'),
+            headers: const {'Content-Type': 'application/json'},
+            authenticated: false,
+            body: jsonEncode({'email': email}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Check your internet connection and try again.',
+      );
+    }
+
+    final decoded = _decodeResponse(response);
+    if (response.statusCode >= 400) {
+      throw AuthException(
+        decoded['error'] as String? ?? 'Could not request a password reset.',
+      );
+    }
+  }
+
+  Future<void> resendEmailVerification({required String email}) async {
+    final http.Response response;
+    try {
+      response = await ApiClient.instance
+          .post(
+            Uri.parse('${ApiConfig.baseUrl}/api/auth/resend-verification'),
+            headers: const {'Content-Type': 'application/json'},
+            authenticated: false,
+            body: jsonEncode({'email': email}),
+          )
+          .timeout(const Duration(seconds: 60));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Check your internet connection and try again.',
+      );
+    }
+
+    final decoded = _decodeResponse(response);
+    if (response.statusCode >= 400) {
+      throw AuthException(
+        decoded['error'] as String? ?? 'Could not resend verification email.',
+      );
     }
   }
 
@@ -149,10 +213,9 @@ class AuthController extends ChangeNotifier {
   /// Updates the % of monthlyBudget that triggers the "approaching your
   /// budget" alert (Dashboard banner + push notification).
   Future<void> updateAlertThreshold(int alertThresholdPercent) {
-    return _authorizedRequest(
-      '/api/auth/alert-threshold',
-      {'alertThresholdPercent': alertThresholdPercent},
-    );
+    return _authorizedRequest('/api/auth/alert-threshold', {
+      'alertThresholdPercent': alertThresholdPercent,
+    });
   }
 
   /// Updates the signed-in user's display name.
@@ -174,20 +237,18 @@ class AuthController extends ChangeNotifier {
     required String currentPassword,
     required String newPassword,
   }) async {
-    final token = await AuthTokenStore.read();
-    if (token == null) {
-      throw const AuthException('You need to be logged in to change your password.');
+    if (await AuthTokenStore.read() == null) {
+      throw const AuthException(
+        'You need to be logged in to change your password.',
+      );
     }
 
     http.Response response;
     try {
-      response = await http
+      response = await ApiClient.instance
           .put(
             Uri.parse('${ApiConfig.baseUrl}/api/auth/password'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
+            headers: const {'Content-Type': 'application/json'},
             body: jsonEncode({
               'currentPassword': currentPassword,
               'newPassword': newPassword,
@@ -200,37 +261,65 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    late final Map<String, dynamic> decoded;
-    try {
-      decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw const AuthException('Unexpected response from the server.');
-    }
+    final decoded = _decodeResponse(response);
 
     if (response.statusCode >= 400) {
-      throw AuthException(decoded['error'] as String? ?? 'Something went wrong.');
+      throw AuthException(
+        decoded['error'] as String? ?? 'Something went wrong.',
+      );
     }
-    // No user object comes back from this endpoint (password isn't part of
-    // AuthUser) - nothing to update in currentUser.
+    await _storeSession(decoded);
+    currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
+    notifyListeners();
+  }
+
+  Future<void> deleteAccount({required String currentPassword}) async {
+    if (await AuthTokenStore.read() == null) {
+      throw const AuthException(
+        'You need to be logged in to delete your account.',
+      );
+    }
+
+    final http.Response response;
+    try {
+      response = await ApiClient.instance
+          .delete(
+            Uri.parse('${ApiConfig.baseUrl}/api/auth/account'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode({'currentPassword': currentPassword}),
+          )
+          .timeout(const Duration(seconds: 30));
+    } catch (_) {
+      throw const AuthException(
+        'Could not reach the server. Your account was not confirmed deleted.',
+      );
+    }
+
+    final decoded = _decodeResponse(response);
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw AuthException(
+        decoded['error'] as String? ?? 'Could not delete the account.',
+      );
+    }
+    await _clearLocalSession();
   }
 
   /// Shared PUT-with-Bearer-token helper for the handful of "update one
   /// field on the signed-in user, get the updated user back" endpoints.
-  Future<void> _authorizedRequest(String path, Map<String, dynamic> body) async {
-    final token = await AuthTokenStore.read();
-    if (token == null) {
+  Future<void> _authorizedRequest(
+    String path,
+    Map<String, dynamic> body,
+  ) async {
+    if (await AuthTokenStore.read() == null) {
       throw const AuthException('You need to be logged in to do that.');
     }
 
     http.Response response;
     try {
-      response = await http
+      response = await ApiClient.instance
           .put(
             Uri.parse('${ApiConfig.baseUrl}$path'),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
+            headers: const {'Content-Type': 'application/json'},
             body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 60));
@@ -240,15 +329,12 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    late final Map<String, dynamic> decoded;
-    try {
-      decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw const AuthException('Unexpected response from the server.');
-    }
+    final decoded = _decodeResponse(response);
 
     if (response.statusCode >= 400) {
-      throw AuthException(decoded['error'] as String? ?? 'Something went wrong.');
+      throw AuthException(
+        decoded['error'] as String? ?? 'Something went wrong.',
+      );
     }
 
     currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
@@ -256,13 +342,14 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _authRequest(String path, Map<String, dynamic> body) async {
-    http.Response response;
+    final http.Response response;
     try {
-      response = await http
+      response = await ApiClient.instance
           .post(
             Uri.parse('${ApiConfig.baseUrl}$path'),
-            headers: {'Content-Type': 'application/json'},
+            headers: const {'Content-Type': 'application/json'},
             body: jsonEncode(body),
+            authenticated: false,
           )
           .timeout(const Duration(seconds: 60));
     } catch (_) {
@@ -271,33 +358,89 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    late final Map<String, dynamic> decoded;
-    try {
-      decoded = jsonDecode(response.body) as Map<String, dynamic>;
-    } catch (_) {
-      throw const AuthException('Unexpected response from the server.');
-    }
+    final decoded = _decodeResponse(response);
 
     if (response.statusCode >= 400) {
-      throw AuthException(decoded['error'] as String? ?? 'Something went wrong.');
+      throw AuthException(
+        decoded['error'] as String? ?? 'Something went wrong.',
+      );
     }
 
-    try {
-      await AuthTokenStore.write(decoded['token'] as String);
-    } catch (_) {
-      // If the token can't be persisted (e.g. keystore failure), the user
-      // still successfully authenticated for this session - just note that
-      // they'll need to log in again next launch rather than failing here.
-    }
+    await _storeSession(decoded);
     currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
     notifyListeners();
   }
 
+  Map<String, dynamic> _decodeResponse(http.Response response) {
+    try {
+      return jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw const AuthException('Unexpected response from the server.');
+    }
+  }
+
+  Future<void> _storeSession(Map<String, dynamic> decoded) async {
+    final accessToken = (decoded['accessToken'] ?? decoded['token']) as String?;
+    if (accessToken == null) {
+      throw const AuthException('The server did not return a valid session.');
+    }
+    final refreshToken = decoded['refreshToken'] as String?;
+    try {
+      await AuthTokenStore.writeSession(
+        accessToken: accessToken,
+        refreshToken: refreshToken,
+      );
+    } catch (_) {
+      throw const AuthException(
+        'Sign-in succeeded, but this device could not securely save the session.',
+      );
+    }
+  }
+
+  Future<void> logOutAllDevices() async {
+    final token = await AuthTokenStore.read();
+    if (token == null) {
+      await _clearLocalSession();
+      return;
+    }
+    try {
+      final response = await ApiClient.instance.post(
+        Uri.parse('${ApiConfig.baseUrl}/api/auth/logout-all'),
+        authenticated: true,
+      );
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw const AuthException('Could not revoke all sessions. Try again.');
+      }
+    } finally {
+      await _clearLocalSession();
+    }
+  }
+
   Future<void> logOut() async {
+    try {
+      final session = await AuthTokenStore.readSession();
+      if (session?.refreshToken != null) {
+        await ApiClient.instance
+            .post(
+              Uri.parse('${ApiConfig.baseUrl}/api/auth/logout'),
+              headers: const {'Content-Type': 'application/json'},
+              body: jsonEncode({'refreshToken': session!.refreshToken}),
+              authenticated: false,
+            )
+            .timeout(const Duration(seconds: 5));
+      }
+    } catch (_) {
+      // Best-effort - still clear the in-memory session below.
+    } finally {
+      await _clearLocalSession();
+    }
+  }
+
+  Future<void> _clearLocalSession() async {
     try {
       await AuthTokenStore.delete();
     } catch (_) {
-      // Best-effort - still clear the in-memory session below.
+      // Clear in-memory state even if the platform keystore is unavailable.
     }
     currentUser = null;
     notifyListeners();

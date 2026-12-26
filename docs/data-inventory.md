@@ -1,0 +1,32 @@
+# Kharcha data inventory
+
+## Account and authentication
+
+- Name
+- Email address
+- Password hash
+- Profile photo
+- Email and password reset state
+- Refresh/session identifiers
+- Monthly budget and alert preferences
+
+## Expense and location
+
+- Amount and display currency
+- Date and time
+- Place name and optional geographic coordinates
+- Visit duration and arrival/departure metadata
+- Category, payment method, expense type, client name, and notes
+
+## Processing and infrastructure
+
+- Reverse-geocoded place names
+- API request IDs and structured logs
+- Redis cached transaction-list generations
+- OpenTelemetry traces/metrics if configured
+
+The app does not need to send plain credentials or profile photos in logs.
+Location is optional and coordinates are sent to the authenticated server
+geocoding proxy before Nominatim lookup. The privacy policy must be published
+with the actual operator name, contact, retention period, and processors before
+store submission.

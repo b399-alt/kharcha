@@ -5,43 +5,26 @@ import '../../core/constants/typography.dart';
 class ExpenseTypeOption {
   final String key;
   final String label;
-  final Color bg;
-  final Color fg;
 
-  const ExpenseTypeOption({
-    required this.key,
-    required this.label,
-    required this.bg,
-    required this.fg,
-  });
+  const ExpenseTypeOption({required this.key, required this.label});
 }
 
 const kExpenseTypeOptions = [
-  ExpenseTypeOption(
-    key: 'personal',
-    label: 'Personal',
-    bg: KharchaColors.tagPersonalBg,
-    fg: KharchaColors.tagPersonalText,
-  ),
-  ExpenseTypeOption(
-    key: 'work',
-    label: 'Work',
-    bg: KharchaColors.tagWorkBg,
-    fg: KharchaColors.tagWorkText,
-  ),
-  ExpenseTypeOption(
-    key: 'business',
-    label: 'Business',
-    bg: KharchaColors.tagBusinessBg,
-    fg: KharchaColors.tagBusinessText,
-  ),
+  ExpenseTypeOption(key: 'personal', label: 'Personal'),
+  ExpenseTypeOption(key: 'work', label: 'Work'),
+  ExpenseTypeOption(key: 'business', label: 'Business'),
+  ExpenseTypeOption(key: 'family', label: 'Family'),
 ];
 
 class TypeToggle extends StatelessWidget {
   final String selected;
   final ValueChanged<String> onChanged;
 
-  const TypeToggle({super.key, required this.selected, required this.onChanged});
+  const TypeToggle({
+    super.key,
+    required this.selected,
+    required this.onChanged,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -53,21 +36,25 @@ class TypeToggle extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 3),
             child: InkWell(
               onTap: () => onChanged(option.key),
-              borderRadius: BorderRadius.circular(999),
+              borderRadius: BorderRadius.circular(10),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 9),
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  color: isSelected ? option.bg : KharchaColors.surface,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(
-                    color: isSelected ? option.bg : KharchaColors.border,
-                  ),
+                  color: isSelected
+                      ? KharchaColors.primaryContainer
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(10),
                 ),
                 child: Text(
                   option.label,
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.fade,
                   style: KharchaTypography.caption.copyWith(
-                    color: isSelected ? option.fg : KharchaColors.textSecondary,
+                    color: isSelected
+                        ? KharchaColors.primary
+                        : KharchaColors.textSecondary,
                     fontWeight: FontWeight.w600,
                   ),
                 ),

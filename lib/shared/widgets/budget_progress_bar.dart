@@ -7,7 +7,11 @@ class BudgetProgressBar extends StatelessWidget {
   final double spent;
   final double total;
 
-  const BudgetProgressBar({super.key, required this.spent, required this.total});
+  const BudgetProgressBar({
+    super.key,
+    required this.spent,
+    required this.total,
+  });
 
   Color get _fillColor {
     final percent = total == 0 ? 0 : spent / total * 100;
@@ -25,31 +29,44 @@ class BudgetProgressBar extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text('Monthly budget', style: KharchaTypography.caption),
+            const Expanded(
+              child: Text('Monthly budget', style: KharchaTypography.caption),
+            ),
             Text(
-              '${formatRs(spent)} / ${formatRs(total)}',
+              '${percent.toStringAsFixed(0)}%',
               style: KharchaTypography.caption.copyWith(
-                color: KharchaColors.textPrimary,
+                color: _fillColor,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         ClipRRect(
           borderRadius: BorderRadius.circular(999),
           child: LinearProgressIndicator(
             value: fraction,
-            minHeight: 8,
-            backgroundColor: KharchaColors.border,
+            minHeight: 5,
+            backgroundColor: KharchaColors.surfaceBright,
             valueColor: AlwaysStoppedAnimation(_fillColor),
           ),
         ),
-        const SizedBox(height: 8),
-        Text(
-          '${percent.toStringAsFixed(0)}% used',
-          style: KharchaTypography.caption.copyWith(color: _fillColor),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Text(
+              '${formatRs(spent)} spent',
+              style: KharchaTypography.caption.copyWith(
+                color: KharchaColors.textPrimary,
+              ),
+            ),
+            const Spacer(),
+            Text(
+              '${formatRs((total - spent).clamp(0, total))} left',
+              style: KharchaTypography.caption,
+            ),
+          ],
         ),
       ],
     );

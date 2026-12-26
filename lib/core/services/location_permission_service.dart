@@ -8,6 +8,8 @@ enum LocationPermissionResult {
   deniedForever,
 }
 
+enum BackgroundLocationResult { granted, denied, permanentlyDenied }
+
 class LocationPermissionService {
   Future<LocationPermissionResult> checkAndRequest() async {
     final serviceEnabled = await Geolocator.isLocationServiceEnabled();
@@ -42,37 +44,27 @@ class LocationPermissionService {
     return permission == LocationPermission.always;
   }
 
-  /// Asks for background ("Allow all the time") location.
+  /// Requests background ("Allow all the time") location.
   ///
-  /// Returns true only if it ended up actually granted. On Android 11+ the
-  /// OS refuses to show an in-app dialog for this at all - the user has to
-  /// choose it themselves on the app's settings page - so a false result
-  /// here is expected and callers should offer [openSettings] rather than
-  /// treating it as a hard failure. Foreground permission must already be
-  /// granted before this is called, or the request is rejected outright.
-  Future<bool> requestBackgroundPermission() async {
+  /// Callers MUST show a prominent in-app disclosure and obtain explicit
+  /// user confirmation before calling this method. Foreground permission must
+  /// already be granted, or Android rejects the request immediately. On
+  /// Android 11+ (API 30+), the OS redirects the user to the app's Settings
+  /// page rather than showing an in-app permission dialog.
+  Future<BackgroundLocationResult> requestBackgroundPermission() async {
     try {
-      if (await ph.Permission.locationAlways.isGranted) return true;
+      if (await ph.Permission.locationAlways.isGranted) {
+        return BackgroundLocationResult.granted;
+      }
       final status = await ph.Permission.locationAlways.request();
-      return status.isGranted;
+      if (status.isGranted) return BackgroundLocationResult.granted;
+      if (status.isPermanentlyDenied || status.isRestricted) {
+        return BackgroundLocationResult.permanentlyDenied;
+      }
+      return BackgroundLocationResult.denied;
     } catch (_) {
       // Not available on this platform/OS version - nothing more to do.
-      return false;
-    }
-  }
-
-  /// Without this, Android's Doze/App Standby battery optimization can
-  /// suspend background location polling for long stretches while the
-  /// screen is off, delaying geofence-exit detection by an hour or more
-  /// instead of the intended ~10 seconds. Best-effort: if the user denies
-  /// it, tracking still runs, just less reliably in the background - this
-  /// never blocks the rest of the permission flow either way.
-  Future<void> requestIgnoreBatteryOptimizations() async {
-    try {
-      if (await ph.Permission.ignoreBatteryOptimizations.isGranted) return;
-      await ph.Permission.ignoreBatteryOptimizations.request();
-    } catch (_) {
-      // Not available on this platform/OS version - nothing more to do.
+      return BackgroundLocationResult.denied;
     }
   }
 

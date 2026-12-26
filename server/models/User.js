@@ -4,6 +4,7 @@ const userSchema = new mongoose.Schema({
   name: { type: String, required: true, trim: true },
   email: { type: String, required: true, unique: true, lowercase: true, trim: true },
   passwordHash: { type: String, required: true },
+  role: { type: String, enum: ['user', 'admin'], default: 'user', immutable: true },
   monthlyBudget: { type: Number, default: 0, min: 0 },
   // What % of monthlyBudget triggers the "approaching your budget" alert
   // (Dashboard banner + push notification) - 100% ("exceeded") alerts
@@ -21,6 +22,12 @@ const userSchema = new mongoose.Schema({
   // file storage/CDN set up for this app, so it just lives on the user
   // document. Capped server-side (see PUT /photo) to keep documents small.
   photoBase64: { type: String, default: null },
+  emailVerified: { type: Boolean, default: null },
+  emailVerifiedAt: { type: Date, default: null },
+  emailVerificationTokenHash: { type: String, default: null, select: false },
+  emailVerificationExpiresAt: { type: Date, default: null, select: false },
+  passwordResetTokenHash: { type: String, default: null, select: false },
+  passwordResetExpiresAt: { type: Date, default: null, select: false },
   createdAt: { type: Date, default: Date.now },
 });
 
