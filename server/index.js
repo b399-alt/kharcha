@@ -48,18 +48,45 @@ async function start() {
         parsedPublicUrl.search || parsedPublicUrl.hash) {
       throw configError('KHARCHA_PUBLIC_API_URL must be an HTTPS URL without credentials or fragments.');
     }
-    if (!process.env.EMAIL_WEBHOOK_URL) {
-      throw configError('EMAIL_WEBHOOK_URL is required in production for verification and password reset.');
-    }
-    let parsedWebhookUrl;
-    try {
-      parsedWebhookUrl = new URL(process.env.EMAIL_WEBHOOK_URL);
-    } catch {
-      throw configError('EMAIL_WEBHOOK_URL must be a valid HTTPS URL.');
-    }
-    if (parsedWebhookUrl.protocol !== 'https:' ||
-        parsedWebhookUrl.username || parsedWebhookUrl.password) {
-      throw configError('EMAIL_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
+    const hasBrevoKey = Boolean(process.env.BREVO_API_KEY);
+    const hasEmailFrom = Boolean(process.env.EMAIL_FROM);
+    const hasWebhookUrl = Boolean(process.env.EMAIL_WEBHOOK_URL);
+
+    if (hasBrevoKey || hasEmailFrom) {
+      if (!hasBrevoKey) {
+        throw configError('BREVO_API_KEY is required when EMAIL_FROM is set.');
+      }
+      if (!hasEmailFrom ||
+          !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(process.env.EMAIL_FROM.trim())) {
+        throw configError('EMAIL_FROM must be a valid verified sender email address for Brevo.');
+      }
+      if (process.env.BREVO_API_URL) {
+        let parsedBrevoUrl;
+        try {
+          parsedBrevoUrl = new URL(process.env.BREVO_API_URL);
+        } catch {
+          throw configError('BREVO_API_URL must be a valid HTTPS URL.');
+        }
+        if (parsedBrevoUrl.protocol !== 'https:' ||
+            parsedBrevoUrl.username || parsedBrevoUrl.password) {
+          throw configError('BREVO_API_URL must be an HTTPS URL without embedded credentials in production.');
+        }
+      }
+    } else if (hasWebhookUrl) {
+      let parsedWebhookUrl;
+      try {
+        parsedWebhookUrl = new URL(process.env.EMAIL_WEBHOOK_URL);
+      } catch {
+        throw configError('EMAIL_WEBHOOK_URL must be a valid HTTPS URL.');
+      }
+      if (parsedWebhookUrl.protocol !== 'https:' ||
+          parsedWebhookUrl.username || parsedWebhookUrl.password) {
+        throw configError('EMAIL_WEBHOOK_URL must be an HTTPS URL without embedded credentials in production.');
+      }
+    } else {
+      throw configError(
+        'Configure either BREVO_API_KEY + EMAIL_FROM or EMAIL_WEBHOOK_URL in production for verification and password reset.',
+      );
     }
   }
   if (!mongoUri) {

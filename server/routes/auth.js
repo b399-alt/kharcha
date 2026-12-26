@@ -23,6 +23,7 @@ const { invalidateTransactionLists } = require('../utils/transaction_cache');
 const {
   createEmailToken,
   hashEmailToken,
+  providerConfigured,
   sendEmail,
 } = require('../utils/email_delivery');
 
@@ -98,8 +99,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
     return res.status(202).json({ message: GENERIC_SIGNUP_MESSAGE });
   }
 
-  if (process.env.NODE_ENV === 'production' &&
-      !process.env.EMAIL_WEBHOOK_URL) {
+  if (process.env.NODE_ENV === 'production' && !providerConfigured()) {
     return res.status(503).json({
       error: 'Email verification is temporarily unavailable. Try again later.',
     });

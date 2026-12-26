@@ -18,6 +18,12 @@ services:
         sync: false
       - key: KHARCHA_PUBLIC_API_URL
         sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: EMAIL_FROM_NAME
+        value: Kharcha
       - key: EMAIL_WEBHOOK_URL
         sync: false
       - key: EMAIL_WEBHOOK_TOKEN

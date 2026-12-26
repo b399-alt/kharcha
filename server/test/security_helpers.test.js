@@ -187,3 +187,59 @@ test('email webhook URL validation enforces HTTPS without credentials in product
     }
   }
 });
+
+test('Brevo adapter formats API v3 request and takes precedence over generic webhook', () => {
+  const { buildEmailRequest, providerConfigured } = require('../utils/email_delivery');
+  const saved = {
+    NODE_ENV: process.env.NODE_ENV,
+    BREVO_API_KEY: process.env.BREVO_API_KEY,
+    EMAIL_FROM: process.env.EMAIL_FROM,
+    EMAIL_FROM_NAME: process.env.EMAIL_FROM_NAME,
+    EMAIL_WEBHOOK_URL: process.env.EMAIL_WEBHOOK_URL,
+    EMAIL_WEBHOOK_TOKEN: process.env.EMAIL_WEBHOOK_TOKEN,
+  };
+  try {
+    process.env.NODE_ENV = 'production';
+    process.env.BREVO_API_KEY = 'xkeysib-test-only';
+    process.env.EMAIL_FROM = 'noreply@example.org';
+    process.env.EMAIL_FROM_NAME = 'Kharcha';
+    process.env.EMAIL_WEBHOOK_URL = 'https://webhook.example.org/send';
+    process.env.EMAIL_WEBHOOK_TOKEN = 'unused-token';
+
+    assert.equal(providerConfigured(), true);
+    const request = buildEmailRequest({
+      to: 'user@example.org',
+      subject: 'Verify email',
+      text: 'Plain text',
+      html: '<p>HTML text</p>',
+    });
+    assert.equal(request.provider, 'brevo');
+    assert.equal(request.url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(request.headers['api-key'], 'xkeysib-test-only');
+    assert.equal(request.headers.Authorization, undefined);
+    assert.deepEqual(JSON.parse(request.body), {
+      sender: { name: 'Kharcha', email: 'noreply@example.org' },
+      to: [{ email: 'user@example.org' }],
+      subject: 'Verify email',
+      textContent: 'Plain text',
+      htmlContent: '<p>HTML text</p>',
+    });
+
+    delete process.env.BREVO_API_KEY;
+    delete process.env.EMAIL_FROM;
+    const webhookRequest = buildEmailRequest({
+      to: 'user@example.org',
+      subject: 'Reset',
+      text: 'Plain',
+      html: '<p>HTML</p>',
+    });
+    assert.equal(webhookRequest.provider, 'webhook');
+    assert.equal(webhookRequest.url, 'https://webhook.example.org/send');
+    assert.equal(webhookRequest.headers.Authorization, 'Bearer unused-token');
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+});
