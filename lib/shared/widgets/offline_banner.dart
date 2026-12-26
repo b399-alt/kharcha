@@ -17,7 +17,11 @@ class OfflineBanner extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(FeatherIcons.wifiOff, size: 13, color: KharchaColors.warning),
+          const Icon(
+            FeatherIcons.wifiOff,
+            size: 13,
+            color: KharchaColors.warning,
+          ),
           const SizedBox(width: 6),
           Flexible(
             child: Text(

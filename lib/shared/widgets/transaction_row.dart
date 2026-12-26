@@ -22,6 +22,8 @@ import '../utils/format.dart';
         KharchaColors.tagBusinessText,
         'BUSINESS',
       );
+    case 'family':
+      return (KharchaColors.tagFamilyBg, KharchaColors.tagFamilyText, 'FAMILY');
     default:
       return (
         KharchaColors.tagPersonalBg,
@@ -41,11 +43,11 @@ class ExpenseTypeTag extends StatelessWidget {
     final (bg, fg, label) = _tagStyle(expenseType);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-      decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(6)),
-      child: Text(
-        label,
-        style: KharchaTypography.tagLabel.copyWith(color: fg),
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: BorderRadius.circular(6),
       ),
+      child: Text(label, style: KharchaTypography.tagLabel.copyWith(color: fg)),
     );
   }
 }
@@ -66,16 +68,18 @@ class TransactionRow extends StatelessWidget {
         child: Row(
           children: [
             Container(
-              width: 40,
-              height: 40,
+              width: 42,
+              height: 42,
               decoration: BoxDecoration(
-                color: KharchaColors.surface,
-                borderRadius: BorderRadius.circular(12),
+                color: colorForCategory(
+                  transaction.category,
+                ).withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(
                 iconForCategory(transaction.category),
                 size: 18,
-                color: KharchaColors.primary,
+                color: colorForCategory(transaction.category),
               ),
             ),
             const SizedBox(width: 12),
@@ -121,10 +125,19 @@ class TransactionRow extends StatelessWidget {
                   formatRs(transaction.amount),
                   style: KharchaTypography.body.copyWith(
                     fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
                 const SizedBox(height: 4),
-                ExpenseTypeTag(expenseType: transaction.expenseType),
+                if (transaction.isPending)
+                  Text(
+                    'Saving…',
+                    style: KharchaTypography.tagLabel.copyWith(
+                      color: KharchaColors.textSecondary,
+                    ),
+                  )
+                else
+                  ExpenseTypeTag(expenseType: transaction.expenseType),
               ],
             ),
           ],

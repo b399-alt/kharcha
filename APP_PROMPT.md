@@ -1,6 +1,6 @@
-# Kharcha — Full App Build Prompt
+# Kharcha — Product and Design Brief
 
-Copy everything below into a fresh LLM/coding-assistant session to build (or rebuild) this app from scratch. It reflects the actual, current, built state of the project as of 2026-07-29, not just the original aspirational spec — including which parts are real/working and which are intentionally stubbed.
+This document preserves the product intent and design history; it is not an authoritative implementation inventory or a request to rebuild the app. Some screen notes below describe an earlier prototype. For the verified current architecture, setup, behavior, and known gaps, use [README.md](README.md).
 
 ---
 
@@ -68,16 +68,16 @@ Demographics: age range, Student/Working/Other.
 7. **Dipesh** (Small Business Owner/Market Vendor) — needs cash logging without a digital wallet, full offline mode with sync-when-connected, reliability in poor-connectivity markets (Kalimati, Asan).
 8. **Sanjay** (Self-Employed) — needs business expense tagging with a client-name field, an 8 PM end-of-day summary, exportable business-only reports for an accountant.
 
-## TECH STACK — ACTUAL, AS BUILT
+## TECH STACK — CURRENT ARCHITECTURE
 
-Be precise here; several things differ from a typical first-draft spec:
+The app has moved beyond the earlier local-only prototype:
 
-- **Frontend:** Flutter/Dart. **State management is plain `StatefulWidget` + `setState`** throughout — no Provider/Riverpod/Bloc. One exception: a single app-wide `ChangeNotifier` singleton (`CurrencyController`) for the currency-display feature, listened to via a `ListenableBuilder` wrapped around the app's root navigation widget (see "Currency conversion" below for why that specific pattern was needed).
+- **Frontend:** Flutter/Dart. Most UI state uses `StatefulWidget` + `setState`; app services include `ChangeNotifier` singletons for authentication, transactions, and currency.
 - **No dependency-injection container** (no GetIt/injectable) — services/repositories are just instantiated directly where used (e.g. `final _repository = TransactionRepository();`).
-- **Local storage:** Hive (`hive` + `hive_flutter`), fully wired and real. One box (`transactions_box`) holding `Transaction` objects. No cloud database (MongoDB/Node+Express backend) was ever actually built — everything is on-device.
+- **Account and transaction storage:** Node.js/Express API in `server/`, backed by MongoDB/Mongoose. Transactions are fetched and changed through authenticated, user-scoped API routes; the Flutter transaction list is held in memory. There is no offline transaction database or sync queue.
 - **Location:** `geolocator` for one-shot position reads and permission requests.
-- **Geofencing:** `geofence_service` (⚠️ this package is marked **discontinued** on pub.dev in favor of `geofencing_api`, but still installs and works). Internally it does its own permission checks via `fl_location`/`flutter_activity_recognition` — a second, separate location-permission path that coexists harmlessly alongside `geolocator`.
-- **Notifications:** `flutter_local_notifications` (v22+ API is fully named-parameters: `initialize(settings: ...)`, `show(id: ..., title: ..., ...)`). Real scheduled notifications (weekly Sunday digest, 8 PM daily summary) use its `zonedSchedule` with the `timezone` package, hardcoded to `Asia/Kathmandu` (no device-timezone-detection package wired up).
+- **Background stop detection:** `geolocator`'s position stream runs with an Android location foreground-service notification. `StopDetector` identifies a sustained stop and a later departure; it is not an OS geofence or the discontinued `geofence_service` package.
+- **Notifications:** `flutter_local_notifications` (v22+ API is fully named-parameters: `initialize(settings: ...)`, `show(id: ..., title: ..., ...)`). The spending channel is created explicitly, Android 13+ notification permission is requested during initialization, and permission state is checked before displaying a spend prompt. Real scheduled notifications (weekly Sunday digest, 8 PM daily summary) use its `zonedSchedule` with the `timezone` package, hardcoded to `Asia/Kathmandu` (no device-timezone-detection package wired up).
 - **Reverse geocoding:** ✅ real and live, via OpenStreetMap's **Nominatim** API (`GET https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=...&lon=...&zoom=18&addressdetails=1&accept-language=en`, with a required identifying `User-Agent` header per Nominatim's usage policy). Implemented in `OsmGeocodingService`. Nominatim returns the actual tagged point-of-interest name (a cafe, shop, market, etc.) via the response's `name` field when one exists at that coordinate — not just the neighbourhood — which is what lets a geofence exit resolve to e.g. "Himalayan Java" instead of just "Thamel". Falls back to the road name, then a raw-coordinate label, on any failure. (Galli Maps was evaluated and used earlier in development but was fully replaced by OpenStreetMap/Nominatim for both mapping and geocoding.)
 - **Live map widget:** ✅ real and live — `flutter_map` + `latlong2`, rendering real OpenStreetMap tiles with markers/heat-circles plotted at actual GPS-stamped transaction coordinates (grouped by place, tap a marker for a visit-count/total-spent summary). Chosen specifically because Galli's official Flutter package (`galli_vector_plugin`) pins `geolocator ^9.0.2`, which hard-conflicts with this app's `geolocator ^14.0.3` — already load-bearing throughout the working, verified permission/geofence flow — whereas `flutter_map` has no such conflict.
 - **PDF export:** `pdf` + `printing` packages — real PDF generation and OS share/print sheets, not a mock.
@@ -95,18 +95,18 @@ compileOptions {
 ```
 plus a `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")` entry in `dependencies {}`. Without this, `flutter run`/`assembleDebug` fails at `:app:checkDebugAarMetadata` — a failure `flutter analyze`/`flutter test` will never catch, only an actual device/emulator build.
 
-## THE CORE FLOW — ACTUAL CURRENT BEHAVIOR
+## THE CORE FLOW — CURRENT SERVER-BACKED PATH
 
-1. On granting location + notification permission (Permission screen), the app starts `geofence_service` and creates **one demo geofence** (100m radius) centered on the user's current position — there's no real "detect nearby commercial locations" logic yet (that would need a Places-style API).
-2. On EXIT from that geofence, the app captures the exit coordinates and calls OpenStreetMap's Nominatim reverse-geocoding API for a real place name/area, preferring the actual tagged business/POI name when one exists at that coordinate. If that call fails (offline, timeout, no data for those coordinates), it falls back to a stub description: *"Location near {lat}, {lng}"* / *"Reverse geocoding unavailable right now"* — this fallback is the only placeholder left in an otherwise-real pipeline.
+1. After location permission is granted, the app requests notification permission and starts `GeofenceManager`, which watches a `geolocator` position stream. On Android it uses a location foreground service; `StopDetector` confirms a configurable dwell before treating a later departure as a visit exit. This detects stops wherever the user goes; there is no nearby-business discovery API.
+2. On a confirmed EXIT, the app reverse-geocodes the visited stop's coordinates via OpenStreetMap's Nominatim API for a real place name/area. If that call fails (offline, timeout, no data for those coordinates), it falls back to a raw-coordinate place label and an unavailable-area message.
 3. A real local notification fires: **"How much did you spend here? You just left a place Kharcha was watching. Tap to log it."**
 4. Tapping the notification deep-links (via a top-level `GlobalKey<NavigatorState>`, since this can happen from outside the widget tree) into the Spend Prompt bottom sheet, pre-filled with the stub place info, exit time, and visit duration.
-5. User types ONLY the amount, optionally sets type (Personal/Work/Official/Business — Business reveals a client-tag field), payment method (Cash/Digital), and can tap "Splitting with friends?" to compute their own share via a dedicated Split Expense screen before returning to save.
-6. Tapping Save writes a real `Transaction` to Hive (`TransactionRepository.add()`), including the real captured GPS coordinates.
-7. All screens reading transaction data (Dashboard, History, Map, Insights, Export) read reactively via `ValueListenableBuilder` over the Hive box, merged with a fixed set of realistic **mock/demo transactions** so the app always looks populated even with zero real entries — every mock/real entry pair has a way to tell them apart (`HistoryEntry.isPersisted`), which governs whether Edit/Delete actually mutate Hive or just show a "demo entries can't be edited" message.
-8. Everything works fully offline by construction (Hive is local; there's no cloud sync to fall out of).
+5. User enters an amount and may choose a supported expense type (Personal/Work/Business/Family), payment method (Cash/Digital), and optional details. The split calculator can compute a share, but does not persist a split record.
+6. Saving sends the transaction to the authenticated API; MongoDB assigns its record ID and stores it with the account owner and captured coordinates.
+7. Dashboard, History, Map, Insights, and Export observe the in-memory `TransactionStore`. Some screens still combine account transactions with sample/demo entries; see the limitations in README.
+8. Creating and editing transactions requires network access. Offline-first storage and synchronization are not implemented.
 
-This app was also verified live on a real Android emulator: both the location and notification OS permission dialogs fire correctly, the geofence service visibly runs (status-bar location icon), and moving the emulator's mock GPS via `adb emu geo fix` produced a real notification that deep-linked correctly with real coordinates.
+The Android manifest declares foreground/background location, `FOREGROUND_SERVICE_LOCATION`, `WAKE_LOCK` (required by the configured geolocator wake lock), and `POST_NOTIFICATIONS`; the app creates the spend-prompt channel before display and checks that notifications remain enabled. A denied notification permission is surfaced to the user with a settings action. Platform delivery still needs verification on a real Android device/emulator; Flutter unit tests cannot exercise OS permission prompts or notification display.
 
 ## DESIGN SYSTEM
 
@@ -143,7 +143,7 @@ This app was also verified live on a real Android emulator: both the location an
 
 **Spacing:** base unit 8px (8, 16, 24, 32, 48). **Radius:** cards 16px, buttons 12px, pills 999px, sheets 24px top. **Icons:** Feather icon set.
 
-## APP SCREENS (12 total) — spec + actual current state
+## APP SCREENS — DESIGN NOTES
 
 Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `MainApp` (4-tab bottom nav: Home, Map, History, Profile) with modals for Spend Prompt, Split Expense, Add/Edit Manual Expense, Insights, Export, Budget Setup.
 
@@ -167,7 +167,7 @@ Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `M
 
 10. **Export** (modal) — date range (This Month/Last Month/Custom, real date-range picker)/group-by (Date/Location/Category/Type)/type filter, a live preview table, **real PDF generation** via the `pdf` package, "Export as PDF" (opens the OS print/save layout) and "Share" (opens the OS share sheet) both backed by an actually-generated PDF document, plus an accountant-hint caption. ✅ Built and functionally real (not mocked).
 
-11. **Budget Setup** (modal) — monthly budget / weekly allowance / optional family budget inputs, alert toggles (80% / exceeded / weekly digest / end-of-day summary), minimum-time-before-prompt stepper (2/5/10 min). The two notification toggles are **real** — they schedule/cancel actual recurring OS notifications via `zonedSchedule`. The monetary inputs are currently **local-only** (no shared observable budget state ties them back into Dashboard's live numbers yet — a known gap, would need turning the budget constants into something reactive).
+11. **Budget Setup** (modal) — monthly budget and tracking preferences. The monthly budget and supported alert settings are saved to the account; category budgets, budget history, and durable threshold deduplication are not implemented.
 
 12. **Profile/Settings tab** — avatar/name/member-since header, streak counter + scrollable badge row (locked badges grayed), and all 7 settings groups from spec:
     - **Tracking:** location/notification toggles, min-time value, Wi-Fi-only-sync toggle (all local-only).
@@ -175,7 +175,7 @@ Navigation: `SplashScreen` → `OnboardingSlides` (3 slides + permission) → `M
     - **Expense Types:** default-type picker, show-toggle-on-prompt switch (local-only).
     - **Currency:** ✅ **fully real** (see below) — primary currency display, a real auto-detect-abroad toggle, and a real manual-override cycle.
     - **Reports:** navigates to Export.
-    - **Privacy:** a data-info dialog, and a real "Delete all data" destructive action (confirm dialog → actually clears the Hive box).
+    - **Privacy:** a data-info dialog and a "Delete all data" action that deletes the signed-in user's transactions through the API. Account deletion is not implemented.
     - **About:** version, OpenStreetMap attribution, "Rate app" (stub — no app store listing exists).
 
 ### Currency conversion (added as a standalone feature pass)
@@ -201,7 +201,7 @@ Roadhouse Cafe · Thamel, Kathmandu · food · Rs. 920 · 8:00 PM · business ·
 **Streak:** current 6, longest 14. **Badges:** First Log, Week Warrior, Budget Boss (earned); Century Club, Month Master (locked).
 **Heatmap spots:** Thamel (high, Rs. 4,200), Bhatbhateni Kupandole (medium-high, Rs. 2,800), Civil Mall (medium, Rs. 1,850), Kalimati Market (low-medium, Rs. 1,360), Hattisar (low, Rs. 900).
 
-## REUSABLE COMPONENTS (as actually built)
+## REUSABLE COMPONENTS
 
 `TransactionRow` (+ `ExpenseTypeTag`), `CategoryPill`, `BalanceCard`, `SpendPromptSheet`, `BudgetProgressBar`, `WeeklyRingChart` (custom-painted), `WeeklyBarChart`, `TypeToggle`, `BudgetAlertBanner`, `OfflineBanner`, `NumericKeypad` (custom dark keypad, not system keyboard), `SplitCalculator`, `ExportPreviewTable`. Streak/badges display is inline in Profile rather than a separate extracted widget. Heatmap markers/blobs are inline private widgets in the Map screen rather than a standalone `HeatmapMarker`.
 
@@ -216,15 +216,14 @@ Framing is always **assistance**, never **surveillance** — the subject is what
 - Every screen: `SafeArea`, background `#0F1117`, dark status bar.
 - All amounts: "Rs. 1,240" comma-separated format by default (or the converted+symbol equivalent when a non-NPR display currency is active).
 - Cards: bg `#1C1F2E`, radius 16, padding 16. Primary buttons: bg `#4F6FFF`, height 52, radius 12, full width, bold white text.
-- Offline-capable by construction: all data is local (Hive); there is no cloud sync to fail.
+- Account and transaction operations require network connectivity; do not imply that transaction entry or sync works offline.
 - `KeyboardAvoidingView`-equivalent handling on all text-input screens.
 - No TODO placeholders in UI — every screen renders fully with real data; where a feature is intentionally not implemented (currency-abroad-detection persistence, "Rate app"), it's a clearly-labeled, honest stub — never a silently broken control.
 
 ## KNOWN GAPS / HONEST LIMITATIONS (carry these over, don't silently "fix" them without discussion)
 
-1. **No live `GalliMap` widget specifically** — the live map is real (`flutter_map` + OpenStreetMap tiles, see Tech Stack), just not Galli's own map widget, since `galli_vector_plugin` pins `geolocator ^9.0.2` which conflicts with this app's `geolocator ^14.0.3`.
-2. **`geofence_service` is a discontinued package** (pub.dev points to `geofencing_api` as the replacement) but still functions correctly as of this build.
-3. Budget Setup's monetary fields don't feed back into Dashboard's live budget bar — no shared observable budget state exists yet.
-4. "Rate app" and a couple of minor Profile rows are inert stubs (no app store listing exists to link to).
-5. No automated widget-test coverage was written for the Split Expense / Insights / Export / Budget Setup screens or the manual add/edit flow specifically — they were verified via static analysis and by not breaking the existing test suite, not via dedicated new tests.
-6. Real, non-mocked GPS/notification/permission behavior can only be verified on an actual Android device/emulator — plain `flutter test` widget tests cannot exercise real platform channels, so those tests deliberately stop short of tapping "Allow Location Access" and instead assert on the pure-Flutter UI up to that point.
+1. Automatic background stop detection depends on Android location permissions, the foreground location service, notification permission, and OS scheduling; delivery must be verified on-device and is not guaranteed.
+2. Some views still combine real account transactions with sample/demo entries.
+3. There is no offline-first transaction persistence or synchronization, persisted bill splitting, family membership/sharing, account deletion, or password-reset/email flow.
+4. Category-specific budgets, budget history, comprehensive exports, and durable budget-alert deduplication are not implemented.
+5. Platform notification delivery and background location behavior cannot be validated by Flutter unit/widget tests alone; test them on supported Android devices.

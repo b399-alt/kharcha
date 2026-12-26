@@ -44,6 +44,9 @@ class CategoryPill extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               label,
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.fade,
               style: KharchaTypography.caption.copyWith(
                 color: selected ? Colors.white : KharchaColors.textPrimary,
                 fontWeight: FontWeight.w600,
@@ -52,6 +55,9 @@ class CategoryPill extends StatelessWidget {
             const SizedBox(width: 6),
             Text(
               formatRs(amount),
+              maxLines: 1,
+              softWrap: false,
+              overflow: TextOverflow.fade,
               style: KharchaTypography.caption.copyWith(
                 color: selected
                     ? Colors.white.withValues(alpha: 0.85)

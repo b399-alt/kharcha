@@ -46,3 +46,12 @@ app.*.map.json
 
 # Gradle's own build output - the root /build/ rule above doesn't cover it
 /android/build/
+
+# Local environment and signing secrets
+.env
+.env.*
+!.env.example
+**/key.properties
+**/*.jks
+**/*.keystore
+**/*.p12

@@ -8,7 +8,11 @@ class ExportRow {
   final double total;
   final int count;
 
-  const ExportRow({required this.label, required this.total, required this.count});
+  const ExportRow({
+    required this.label,
+    required this.total,
+    required this.count,
+  });
 }
 
 class ExportPreviewTable extends StatelessWidget {

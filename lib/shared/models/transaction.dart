@@ -8,12 +8,13 @@ class Transaction {
   final String category;
   final double amount;
   final String timeStamp;
-  final String expenseType; // personal, work, official, business
+  final String expenseType; // personal, work, official, business, family
   final String paymentMethod; // cash, digital
   final String? clientTag;
   final DateTime date;
   final double? latitude;
   final double? longitude;
+  final bool isPending;
 
   const Transaction({
     required this.id,
@@ -28,6 +29,7 @@ class Transaction {
     required this.date,
     this.latitude,
     this.longitude,
+    this.isPending = false,
   });
 
   bool get hasGpsStamp => latitude != null && longitude != null;
@@ -47,9 +49,13 @@ class Transaction {
       expenseType: json['expenseType'] as String,
       paymentMethod: json['paymentMethod'] as String,
       clientTag: json['clientTag'] as String?,
-      date: DateTime.parse(json['date'] as String),
+      // Persisted timestamps are ISO/UTC. Convert back to the device timezone
+      // before grouping and comparing dates, otherwise a transaction entered
+      // today can be reported as yesterday in positive UTC offsets.
+      date: DateTime.parse(json['date'] as String).toLocal(),
       latitude: (json['latitude'] as num?)?.toDouble(),
       longitude: (json['longitude'] as num?)?.toDouble(),
+      isPending: false,
     );
   }
 
@@ -65,10 +71,28 @@ class Transaction {
       'expenseType': expenseType,
       'paymentMethod': paymentMethod,
       'clientTag': clientTag,
-      'date': date.toIso8601String(),
+      'date': date.toUtc().toIso8601String(),
       'latitude': latitude,
       'longitude': longitude,
     };
+  }
+
+  Transaction copyWithPending(bool pending) {
+    return Transaction(
+      id: id,
+      placeName: placeName,
+      area: area,
+      category: category,
+      amount: amount,
+      timeStamp: timeStamp,
+      expenseType: expenseType,
+      paymentMethod: paymentMethod,
+      clientTag: clientTag,
+      date: date,
+      latitude: latitude,
+      longitude: longitude,
+      isPending: pending,
+    );
   }
 
   /// Returns a copy with [id] replaced - used after a create/update call
@@ -87,6 +111,7 @@ class Transaction {
       date: date,
       latitude: latitude,
       longitude: longitude,
+      isPending: false,
     );
   }
 }

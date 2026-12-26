@@ -16,10 +16,22 @@ class CategoryInfo {
 }
 
 const kCategories = [
-  CategoryInfo(key: 'grocery', label: 'Grocery', icon: FeatherIcons.shoppingCart),
+  CategoryInfo(
+    key: 'grocery',
+    label: 'Grocery',
+    icon: FeatherIcons.shoppingCart,
+  ),
   CategoryInfo(key: 'food', label: 'Food', icon: FeatherIcons.coffee),
-  CategoryInfo(key: 'transport', label: 'Transport', icon: FeatherIcons.navigation),
-  CategoryInfo(key: 'shopping', label: 'Shopping', icon: FeatherIcons.shoppingBag),
+  CategoryInfo(
+    key: 'transport',
+    label: 'Transport',
+    icon: FeatherIcons.navigation,
+  ),
+  CategoryInfo(
+    key: 'shopping',
+    label: 'Shopping',
+    icon: FeatherIcons.shoppingBag,
+  ),
   CategoryInfo(key: 'other', label: 'Other', icon: FeatherIcons.moreHorizontal),
 ];
 
@@ -31,15 +43,25 @@ IconData iconForCategory(String category) {
 }
 
 const _categoryColors = {
-  'grocery': KharchaColors.success,
-  'food': KharchaColors.warning,
-  'transport': KharchaColors.primary,
-  'shopping': KharchaColors.danger,
-  'other': KharchaColors.textSecondary,
+  'grocery': KharchaColors.categoryGrocery,
+  'food': KharchaColors.categoryFood,
+  'transport': KharchaColors.categoryTransport,
+  'shopping': KharchaColors.categoryShopping,
+  'other': KharchaColors.categoryOther,
 };
 
 Color colorForCategory(String category) {
   return _categoryColors[category] ?? KharchaColors.textSecondary;
+}
+
+List<Color> gradientForCategory(String category) {
+  return switch (category) {
+    'grocery' => KharchaColors.categoryGroceryGradient,
+    'food' => KharchaColors.categoryFoodGradient,
+    'transport' => KharchaColors.categoryTransportGradient,
+    'shopping' => KharchaColors.categoryShoppingGradient,
+    _ => KharchaColors.categoryOtherGradient,
+  };
 }
 
 /// Pairs a real, server-persisted [Transaction] with a flag so screens that
@@ -72,5 +94,9 @@ class BadgeInfo {
   final IconData icon;
   final bool earned;
 
-  const BadgeInfo({required this.label, required this.icon, required this.earned});
+  const BadgeInfo({
+    required this.label,
+    required this.icon,
+    required this.earned,
+  });
 }

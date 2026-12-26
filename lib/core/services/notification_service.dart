@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../../features/geofence/data/quick_log_handler.dart';
@@ -6,6 +8,13 @@ import '../../features/geofence/data/quick_log_handler.dart';
 const _endOfDayNotificationId = 9001;
 const _weeklyDigestNotificationId = 9002;
 const _budgetAlertNotificationId = 9003;
+const _spendPromptChannelId = 'geofence_exit_channel';
+const _spendPromptChannel = AndroidNotificationChannel(
+  _spendPromptChannelId,
+  'Spending Prompts',
+  description: 'Notifications asking how much you spent after leaving a place',
+  importance: Importance.high,
+);
 
 class NotificationService {
   NotificationService._();
@@ -14,21 +23,40 @@ class NotificationService {
 
   final _plugin = FlutterLocalNotificationsPlugin();
   void Function(String payload)? _onTapped;
-  bool _initialized = false;
+  Future<void>? _initialization;
   bool _tzInitialized = false;
+  bool _spendPromptsEnabled = true;
 
   /// Runs the real platform initialize() exactly once. Safe to call from
   /// multiple places (GeofenceManager on permission grant, Budget Setup
-  /// screen when scheduling toggles) - later callers just get a no-op
-  /// unless they're the first to arrive.
+  /// screen when scheduling toggles). Concurrent callers wait for the same
+  /// platform setup, and a failed setup can be retried.
   Future<void> ensureInitialized({
     void Function(String payload)? onNotificationTapped,
   }) async {
     if (onNotificationTapped != null) _onTapped = onNotificationTapped;
-    if (_initialized) return;
-    _initialized = true;
+    final pending = _initialization;
+    if (pending != null) {
+      await pending;
+      return;
+    }
 
-    const androidSettings = AndroidInitializationSettings('@mipmap/ic_launcher');
+    final initialization = _initialize();
+    _initialization = initialization;
+    try {
+      await initialization;
+    } catch (_) {
+      if (identical(_initialization, initialization)) _initialization = null;
+      rethrow;
+    }
+  }
+
+  Future<void> _initialize() async {
+    final prefs = await SharedPreferences.getInstance();
+    _spendPromptsEnabled = prefs.getBool('kharcha_notifications') ?? true;
+    const androidSettings = AndroidInitializationSettings(
+      '@mipmap/ic_launcher',
+    );
     const settings = InitializationSettings(android: androidSettings);
 
     await _plugin.initialize(
@@ -41,7 +69,7 @@ class NotificationService {
         // same way whether the app happens to be alive (this path) or was
         // fully killed (notificationBackgroundResponseHandler below).
         if (response.actionId == quickLogActionId && response.input != null) {
-          saveQuickLogTransaction(payload, response.input!);
+          handleQuickLogResponse(payload, response.input!);
           return;
         }
 
@@ -51,17 +79,38 @@ class NotificationService {
           notificationBackgroundResponseHandler,
     );
 
-    // Android 13+ requires this as a separate runtime permission request;
-    // it is a no-op on older versions.
-    await _plugin
+    final androidPlugin = _plugin
         .resolvePlatformSpecificImplementation<
-            AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestNotificationsPermission();
+          AndroidFlutterLocalNotificationsPlugin
+        >();
+    await androidPlugin?.createNotificationChannel(_spendPromptChannel);
+
+    // Android 13+ requires this separate runtime permission; older versions
+    // grant it automatically. Callers check the effective state afterward.
+    await androidPlugin?.requestNotificationsPermission();
+  }
+
+  Future<bool> get notificationsEnabled async {
+    await ensureInitialized();
+    final enabled = await _plugin
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >()
+        ?.areNotificationsEnabled();
+    // No Android implementation means this is running on a platform where
+    // this Android-specific gate does not apply.
+    return enabled ?? true;
   }
 
   /// Back-compat alias used by GeofenceManager.
   Future<void> init({void Function(String payload)? onNotificationTapped}) {
     return ensureInitialized(onNotificationTapped: onNotificationTapped);
+  }
+
+  Future<void> setSpendPromptsEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('kharcha_notifications', enabled);
+    _spendPromptsEnabled = enabled;
   }
 
   /// Returns the payload of a notification whose tap *launched* the app,
@@ -91,7 +140,7 @@ class NotificationService {
       if (response.actionId == quickLogActionId && response.input != null) {
         final payload = response.payload;
         if (payload != null) {
-          await saveQuickLogTransaction(payload, response.input!);
+          await handleQuickLogResponse(payload, response.input!);
         }
         return null;
       }
@@ -109,8 +158,22 @@ class NotificationService {
     required String body,
     required String payload,
   }) async {
+    await ensureInitialized();
+    if (!_spendPromptsEnabled) {
+      debugPrint(
+        'Spend prompt notification was not shown: app setting is disabled.',
+      );
+      return;
+    }
+    if (!await notificationsEnabled) {
+      debugPrint(
+        'Spend prompt notification was not shown: Android notifications are disabled.',
+      );
+      return;
+    }
+
     const androidDetails = AndroidNotificationDetails(
-      'geofence_exit_channel',
+      _spendPromptChannelId,
       'Spending Prompts',
       channelDescription:
           'Notifications asking how much you spent after leaving a place',
@@ -142,12 +205,16 @@ class NotificationService {
   /// pushes this month's spend across the user's alert threshold, or past
   /// the budget entirely. Reuses one fixed id so a later alert replaces an
   /// earlier one in the shade rather than stacking duplicates.
-  Future<void> showBudgetAlert({required String title, required String body}) async {
+  Future<void> showBudgetAlert({
+    required String title,
+    required String body,
+  }) async {
     await ensureInitialized();
     const androidDetails = AndroidNotificationDetails(
       'budget_alert_channel',
       'Budget Alerts',
-      channelDescription: 'Alerts when your spending crosses your budget threshold',
+      channelDescription:
+          'Alerts when your spending crosses your budget threshold',
       importance: Importance.high,
       priority: Priority.high,
     );
@@ -171,8 +238,14 @@ class NotificationService {
 
   tz.TZDateTime _nextInstanceOfTime(int hour, int minute) {
     final now = tz.TZDateTime.now(tz.local);
-    var scheduled =
-        tz.TZDateTime(tz.local, now.year, now.month, now.day, hour, minute);
+    var scheduled = tz.TZDateTime(
+      tz.local,
+      now.year,
+      now.month,
+      now.day,
+      hour,
+      minute,
+    );
     if (scheduled.isBefore(now)) {
       scheduled = scheduled.add(const Duration(days: 1));
     }

@@ -32,12 +32,13 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
         : AuthController.instance.currentUser!.monthlyBudget.toStringAsFixed(0),
   );
 
-  late bool _alertWhenExceeded = AuthController.instance.currentUser?.alertWhenExceeded ?? true;
+  late bool _alertWhenExceeded =
+      AuthController.instance.currentUser?.alertWhenExceeded ?? true;
   bool _weeklyDigest = false;
   bool _endOfDaySummary = false;
-  late int _minTimeIndex = _minTimeMinutes.indexOf(
-    AuthController.instance.currentUser?.minDwellMinutes ?? 5,
-  ).clamp(0, _minTimeMinutes.length - 1);
+  late int _minTimeIndex = _minTimeMinutes
+      .indexOf(AuthController.instance.currentUser?.minDwellMinutes ?? 5)
+      .clamp(0, _minTimeMinutes.length - 1);
   bool _isSaving = false;
 
   @override
@@ -77,7 +78,9 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
     } on AuthException catch (e) {
       if (!mounted) return;
       setState(() => _isSaving = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(e.message)));
       return;
     }
 
@@ -87,9 +90,9 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
 
     if (!mounted) return;
     setState(() => _isSaving = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Budget settings saved.')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Budget settings saved.')));
     Navigator.of(context).pop(true);
   }
 
@@ -146,7 +149,10 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
                       _onEndOfDayChanged,
                     ),
                     const SizedBox(height: 24),
-                    const Text('Minimum time before prompt', style: KharchaTypography.tagLabel),
+                    const Text(
+                      'Minimum time before prompt',
+                      style: KharchaTypography.tagLabel,
+                    ),
                     const SizedBox(height: 8),
                     Row(
                       children: _minTimeOptions.asMap().entries.map((entry) {
@@ -155,10 +161,13 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
                           child: Padding(
                             padding: const EdgeInsets.only(right: 8),
                             child: InkWell(
-                              onTap: () => setState(() => _minTimeIndex = entry.key),
+                              onTap: () =>
+                                  setState(() => _minTimeIndex = entry.key),
                               borderRadius: BorderRadius.circular(999),
                               child: Container(
-                                padding: const EdgeInsets.symmetric(vertical: 10),
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 10,
+                                ),
                                 alignment: Alignment.center,
                                 decoration: BoxDecoration(
                                   color: selected
@@ -222,7 +231,10 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
             prefixStyle: KharchaTypography.body,
             filled: true,
             fillColor: KharchaColors.surface,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: 12,
+            ),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(12),
               borderSide: BorderSide.none,

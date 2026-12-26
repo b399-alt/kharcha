@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../shared/models/mock_data.dart';
@@ -10,6 +11,8 @@ import '../pages/split_expense_screen.dart';
 
 /// Where the user was, as resolved by reverse-geocoding the geofence exit.
 class VisitedPlace {
+  final String? visitId;
+  final DateTime? leftAt;
   final String placeName;
   final String area;
   final String category;
@@ -19,6 +22,8 @@ class VisitedPlace {
   final double? longitude;
 
   const VisitedPlace({
+    this.visitId,
+    this.leftAt,
     required this.placeName,
     required this.area,
     required this.category,
@@ -86,13 +91,34 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
   String _expenseType = 'personal';
   String _paymentMethod = 'cash';
   final _clientTagController = TextEditingController();
+  bool _showTypeToggle = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadPreferences();
+  }
+
+  Future<void> _loadPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    const types = ['personal', 'work', 'business', 'family'];
+    final defaultIndex = prefs.getInt('kharcha_default_expense_type') ?? 0;
+    if (!mounted) return;
+    setState(() {
+      _expenseType = types[defaultIndex.clamp(0, types.length - 1)];
+      _showTypeToggle =
+          prefs.getBool('kharcha_show_prompt_type_toggle') ?? true;
+    });
+  }
 
   double get _amount => _digits.isEmpty ? 0 : double.parse(_digits);
 
   void _onKeyTap(String key) {
     setState(() {
       if (key == '<') {
-        if (_digits.isNotEmpty) _digits = _digits.substring(0, _digits.length - 1);
+        if (_digits.isNotEmpty) {
+          _digits = _digits.substring(0, _digits.length - 1);
+        }
       } else if (_digits.length < _maxAmountDigits) {
         if (_digits == '0') {
           _digits = key;
@@ -111,8 +137,8 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
         paymentMethod: _paymentMethod,
         clientTag:
             _expenseType == 'business' && _clientTagController.text.isNotEmpty
-                ? _clientTagController.text
-                : null,
+            ? _clientTagController.text
+            : null,
       ),
     );
   }
@@ -197,10 +223,11 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
                         ),
                       ),
                       const SizedBox(height: 24),
-                      TypeToggle(
-                        selected: _expenseType,
-                        onChanged: (v) => setState(() => _expenseType = v),
-                      ),
+                      if (_showTypeToggle)
+                        TypeToggle(
+                          selected: _expenseType,
+                          onChanged: (v) => setState(() => _expenseType = v),
+                        ),
                       if (_expenseType == 'business') ...[
                         const SizedBox(height: 12),
                         TextField(
@@ -304,10 +331,7 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                widget.place.placeName,
-                style: KharchaTypography.title,
-              ),
+              Text(widget.place.placeName, style: KharchaTypography.title),
               const SizedBox(height: 2),
               Text(widget.place.area, style: KharchaTypography.caption),
               const SizedBox(height: 8),

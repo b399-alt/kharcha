@@ -27,6 +27,7 @@ class AvatarPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cacheSize = (size * MediaQuery.devicePixelRatioOf(context)).round();
     return GestureDetector(
       onTap: _pick,
       child: Stack(
@@ -51,6 +52,14 @@ class AvatarPicker extends StatelessWidget {
                       width: size,
                       height: size,
                       fit: BoxFit.cover,
+                      cacheWidth: cacheSize,
+                      cacheHeight: cacheSize,
+                      gaplessPlayback: true,
+                      errorBuilder: (context, error, stackTrace) => Icon(
+                        FeatherIcons.user,
+                        size: size * 0.4,
+                        color: KharchaColors.textMuted,
+                      ),
                     ),
                   ),
           ),
@@ -64,7 +73,11 @@ class AvatarPicker extends StatelessWidget {
                 color: KharchaColors.primary,
                 border: Border.all(color: KharchaColors.background, width: 2),
               ),
-              child: const Icon(FeatherIcons.camera, size: 13, color: Colors.white),
+              child: const Icon(
+                FeatherIcons.camera,
+                size: 13,
+                color: Colors.white,
+              ),
             ),
           ),
         ],
@@ -75,6 +88,8 @@ class AvatarPicker extends StatelessWidget {
 
 Uint8List _decodeDataUri(String dataUri) {
   final commaIndex = dataUri.indexOf(',');
-  final base64Part = commaIndex == -1 ? dataUri : dataUri.substring(commaIndex + 1);
+  final base64Part = commaIndex == -1
+      ? dataUri
+      : dataUri.substring(commaIndex + 1);
   return base64Decode(base64Part);
 }

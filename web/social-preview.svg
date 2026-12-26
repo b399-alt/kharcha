@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="42" y1="38" x2="1134" y2="660" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#111A2B"/>
+      <stop offset=".52" stop-color="#121D31"/>
+      <stop offset="1" stop-color="#0D1119"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="122" y1="155" x2="415" y2="442" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#AFC1FF"/>
+      <stop offset=".48" stop-color="#7892FF"/>
+      <stop offset="1" stop-color="#405CC6"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientTransform="matrix(0 355 -480 0 940 20)" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#405CC6" stop-opacity=".25"/>
+      <stop offset="1" stop-color="#405CC6" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <path fill="url(#bg)" d="M0 0h1200v630H0z"/>
+  <path fill="url(#glow)" d="M0 0h1200v630H0z"/>
+  <rect x="62" y="60" width="1076" height="510" rx="34" stroke="#AFC1FF" stroke-opacity=".12"/>
+  <rect x="112" y="128" width="188" height="188" rx="42" fill="#18243A" stroke="#AFC1FF" stroke-opacity=".2"/>
+  <path d="M151 190v-12c0-9 7-16 16-16h82c9 0 16 7 16 16v68c0 9-7 16-16 16h-82c-9 0-16-7-16-16v-56Zm0 14h114m-49 35h35m-92-62 17-17m66 17 17-17" stroke="url(#accent)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="239" cy="243" r="5" fill="#DCE4FF"/>
+  <text x="332" y="194" fill="#F1F4FB" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="31" font-weight="750" letter-spacing="4">KHARCHA</text>
+  <text x="112" y="397" fill="#F1F4FB" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="55" font-weight="720" letter-spacing="-1.8">A reminder after every visit.</text>
+  <text x="115" y="449" fill="#C0CADB" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="24" font-weight="450">Log the amount. Keep your spending clear.</text>
+  <path d="M112 500h100" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+  <text x="112" y="538" fill="#8795AD" font-family="Inter,Segoe UI,Arial,sans-serif" font-size="16" font-weight="650" letter-spacing="2">SIMPLE EXPENSE TRACKING</text>
+</svg>

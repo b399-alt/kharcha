@@ -62,16 +62,17 @@ class _AuthTextFieldState extends State<AuthTextField> {
         ),
         const SizedBox(height: 8),
         AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(12),
             boxShadow: _isFocused
                 ? [
                     BoxShadow(
-                      color: KharchaColors.primary.withValues(alpha: 0.2),
-                      blurRadius: 0,
-                      spreadRadius: 2,
-                    )
+                      color: KharchaColors.primary.withValues(alpha: 0.24),
+                      blurRadius: 8,
+                      spreadRadius: 1,
+                    ),
                   ]
                 : [],
           ),
@@ -138,8 +139,9 @@ class _AuthTextFieldState extends State<AuthTextField> {
                   width: 2,
                 ),
               ),
-              errorStyle: KharchaTypography.tagLabel.copyWith(
+              errorStyle: KharchaTypography.caption.copyWith(
                 color: KharchaColors.danger,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),

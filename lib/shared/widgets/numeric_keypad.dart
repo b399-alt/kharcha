@@ -29,7 +29,10 @@ class NumericKeypad extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   child: key.isEmpty
                       ? const SizedBox(height: 44)
-                      : _KeypadButton(keyLabel: key, onTap: () => onKeyTap(key)),
+                      : _KeypadButton(
+                          keyLabel: key,
+                          onTap: () => onKeyTap(key),
+                        ),
                 ),
               );
             }).toList(),

@@ -143,12 +143,7 @@ class StopDetector {
     double accuracy,
     DateTime now,
   ) {
-    final distance = Geolocator.distanceBetween(
-      visit.lat,
-      visit.lng,
-      lat,
-      lng,
-    );
+    final distance = Geolocator.distanceBetween(visit.lat, visit.lng, lat, lng);
 
     if (distance <= exitRadiusMeters + accuracy) {
       _exitStrikes = 0;
