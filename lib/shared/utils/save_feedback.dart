@@ -63,7 +63,8 @@ Future<void> saveWithFeedback(
     case SaveStatus.queued:
       show(
         SnackBar(
-          content: Text(queuedMessage),
+          content: Text(outcome.message ?? queuedMessage),
+          duration: Duration(seconds: outcome.message == null ? 4 : 10),
           persist: false,
           action: SnackBarAction(
             label: 'Retry',

@@ -19,6 +19,7 @@ const {
   refreshTokenExpiry,
 } = require('../utils/session_tokens');
 const requireRole = require('../middleware/requireRole');
+const { passwordResetEmail, verificationEmail } = require('../utils/email_templates');
 const { validPhoto } = require('../utils/photo_validation');
 const { encodeCursor, parseTransactionQuery } = require('../utils/transaction_query');
 const { validateTransactionBody } = require('../utils/transaction_validation');
@@ -264,5 +265,16 @@ test('Brevo adapter formats API v3 request and takes precedence over generic web
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test('account emails carry the link safely in both HTML and plain text', () => {
+  const url = 'https://api.example.test/api/auth/verify-email?token=abc&x="><b>';
+  for (const build of [verificationEmail, passwordResetEmail]) {
+    const { subject, html, text } = build(url);
+    assert.match(subject, /Kharcha/);
+    assert.ok(text.includes(url));
+    assert.ok(html.includes('href="https://api.example.test/api/auth/verify-email?token=abc&amp;x=&quot;&gt;&lt;b&gt;"'));
+    assert.ok(!html.includes('<b>'));
   }
 });

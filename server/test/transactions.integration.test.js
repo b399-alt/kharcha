@@ -88,11 +88,38 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     .expect(403);
   await api
     .get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`)
-    .expect(200);
+    .expect(200)
+    .expect(/Your email is verified/);
+  // Mail apps and browsers may load the link twice.
+  await api
+    .get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`)
+    .expect(200)
+    .expect(/Your email is verified/);
+  await api
+    .get(`/api/auth/verify-email?token=${createEmailToken()}`)
+    .expect(400)
+    .expect('Content-Type', /html/)
+    .expect(/This link no longer works/);
   await api
     .post('/api/auth/login')
     .send({ email: unverifiedUser.email, password: 'unverified-password-123' })
     .expect(200);
+  const formToken = createEmailToken();
+  await User.updateOne({ _id: unverifiedUser._id }, {
+    passwordResetTokenHash: hashEmailToken(formToken),
+    passwordResetExpiresAt: new Date(Date.now() + 60_000),
+  });
+  const resetForm = (newPassword) => api
+    .post('/api/auth/reset-password')
+    .type('form')
+    .send({ token: formToken, newPassword });
+  await api.get(`/api/auth/reset-password?token=${formToken}`)
+    .expect(200)
+    .expect(new RegExp(`value="${formToken}"`));
+  await resetForm('short').expect(400).expect(/That password is too short/);
+  await resetForm('form-reset-password-123').expect(200).expect(/Your password is changed/);
+  await resetForm('form-reset-password-456').expect(400).expect(/This link no longer works/);
+
   const resetToken = createEmailToken();
   unverifiedUser.passwordResetTokenHash = hashEmailToken(resetToken);
   unverifiedUser.passwordResetExpiresAt = new Date(Date.now() + 60_000);

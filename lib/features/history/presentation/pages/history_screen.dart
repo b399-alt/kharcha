@@ -152,7 +152,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 padding: const EdgeInsets.only(top: 10),
                 child: Text(
                   t.syncError == null
-                      ? 'Stored on this phone. It will upload automatically.'
+                      ? TransactionStore.instance.hasAccountProblem
+                            ? TransactionStore.accountProblemMessage
+                            : 'Stored on this phone. It will upload '
+                                  'automatically.'
                       : 'Not uploaded: ${t.syncError} Swipe the expense to '
                             'edit or delete it.',
                   style: KharchaTypography.caption.copyWith(

@@ -38,6 +38,13 @@ class PendingChange {
   /// user to fix or delete, and are not retried automatically.
   final String? error;
 
+  /// Versions before 28 December 2026 blamed the expense when the server had
+  /// refused the account. Those can simply be sent again.
+  static const _accountRefusals = {
+    'You are not allowed to perform this action.',
+    'The server refused this amount (HTTP 403).',
+  };
+
   String get id => transaction.id;
   bool get isNew => op == PendingOp.create || op == PendingOp.discard;
 
@@ -50,7 +57,9 @@ class PendingChange {
     sent: json['sent'] == null
         ? null
         : Transaction.fromJson(json['sent'] as Map<String, dynamic>),
-    error: json['error'] as String?,
+    error: _accountRefusals.contains(json['error'])
+        ? null
+        : json['error'] as String?,
   );
 
   Map<String, dynamic> toJson() => {

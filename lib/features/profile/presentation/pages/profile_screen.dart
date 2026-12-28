@@ -210,6 +210,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ? 'Waiting for Wi-Fi, as set above.'
               : left == 0
               ? 'Everything is uploaded.'
+              : TransactionStore.instance.hasAccountProblem
+              ? TransactionStore.accountProblemMessage
               : '$left still waiting. They are safe on this phone.',
         ),
       ),

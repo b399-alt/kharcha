@@ -8,6 +8,7 @@ import 'package:http/testing.dart';
 import 'package:kharcha2/core/network/api_client.dart';
 import 'package:kharcha2/core/services/auth_service.dart';
 import 'package:kharcha2/core/services/auth_token_store.dart';
+import 'package:kharcha2/core/services/local_expense_store.dart';
 import 'package:kharcha2/core/services/sync_policy.dart';
 import 'package:kharcha2/core/services/transaction_store.dart';
 import 'package:kharcha2/features/geofence/data/quick_log_handler.dart';
@@ -169,6 +170,51 @@ void main() {
 
       await store.update(expense('key-00000001', amount: 10));
       expect(serverAmount(), 10);
+      expect(store.pendingCount, 0);
+    });
+  });
+
+  test('an account problem keeps expenses waiting until it is fixed', () async {
+    await server.run(() async {
+      server.refuseAccount = true;
+      final outcome = await store.add(expense('key-00000001'));
+      expect(outcome.status, SaveStatus.queued);
+      expect(outcome.message, TransactionStore.accountProblemMessage);
+      final requests = server.requests.length;
+      await store.add(expense('key-00000002'));
+      expect(server.requests, hasLength(requests + 1), reason: 'no hammering');
+
+      await restartApp();
+      await store.loadForCurrentUser();
+      expect(store.hasAccountProblem, isTrue);
+      expect(store.loadError, contains('account'));
+      expect(store.transactions, hasLength(2));
+      expect(store.transactions.every((t) => t.syncError == null), isTrue);
+
+      server.refuseAccount = false;
+      await store.loadForCurrentUser();
+      expect(server.expenses, hasLength(2));
+      expect(store.pendingCount, 0);
+      expect(store.hasAccountProblem, isFalse);
+      expect(store.loadError, isNull);
+    });
+  });
+
+  test('expenses an older version marked as refused are sent again', () async {
+    await server.run(() async {
+      final stuck = expense('key-00000001', amount: 60);
+      await LocalExpenseStore.instance.putPending(
+        'user-a',
+        PendingChange(
+          op: PendingOp.create,
+          transaction: stuck,
+          queuedAt: DateTime(2026, 12, 28),
+          sent: stuck,
+          error: 'You are not allowed to perform this action.',
+        ),
+      );
+      await store.loadForCurrentUser();
+      expect(serverAmount(), 60);
       expect(store.pendingCount, 0);
     });
   });

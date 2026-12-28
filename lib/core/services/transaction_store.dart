@@ -37,9 +37,11 @@ class SaveOutcome {
   final String? message;
 }
 
-/// Whether a failed response could succeed later without any changes.
+/// Whether a failed response could succeed later without any changes. 403 is
+/// about the account, never the expense, so it can clear once that is fixed.
 bool isTemporaryFailure(int statusCode) =>
     statusCode == 401 ||
+    statusCode == 403 ||
     statusCode == 408 ||
     statusCode == 425 ||
     statusCode == 429 ||
@@ -57,6 +59,11 @@ class TransactionStore extends ChangeNotifier {
   static final instance = TransactionStore._();
 
   static const _requestTimeout = Duration(seconds: 60);
+
+  static const accountProblemMessage =
+      "There's a problem with your account, so the server isn't accepting "
+      'changes. Your expenses are safe on this phone and will upload once '
+      'the account is fixed.';
 
   /// How long a save waits for the server before reporting that it is stored
   /// on the phone. The upload carries on regardless.
@@ -87,6 +94,10 @@ class TransactionStore extends ChangeNotifier {
   StreamSubscription<List<ConnectivityResult>>? _connectivity;
 
   String? get _userId => AuthController.instance.currentUser?.id;
+
+  /// The server is refusing this account, rather than any one expense.
+  bool get hasAccountProblem => _hasAccountProblem;
+  bool _hasAccountProblem = false;
 
   int get pendingCount => _pending.length;
   bool get isSyncing => _syncing != null;
@@ -161,7 +172,9 @@ class TransactionStore extends ChangeNotifier {
       await _saveCache(userId);
     } catch (error) {
       if (current()) {
-        loadError = 'Could not refresh expenses. Try again.';
+        loadError = _hasAccountProblem
+            ? "There's a problem with your account. Contact support."
+            : 'Could not refresh expenses. Try again.';
         debugPrint('Failed to load transactions: ${error.runtimeType}');
       }
     } finally {
@@ -181,6 +194,7 @@ class TransactionStore extends ChangeNotifier {
       );
       final response = await ApiClient.instance.get(uri);
       if (!current()) return null;
+      _noteAccountStatus(response);
       if (response.statusCode != 200) {
         throw http.ClientException('HTTP ${response.statusCode}');
       }
@@ -204,6 +218,7 @@ class TransactionStore extends ChangeNotifier {
   void clear() {
     _loadGeneration++;
     _retryTimer?.cancel();
+    _hasAccountProblem = false;
     _confirmed = [];
     _pending.clear();
     transactions = [];
@@ -405,7 +420,10 @@ class TransactionStore extends ChangeNotifier {
           : SaveOutcome(SaveStatus.rejected, refusal);
     }
     return remaining.error == null
-        ? const SaveOutcome(SaveStatus.queued)
+        ? SaveOutcome(
+            SaveStatus.queued,
+            _hasAccountProblem ? accountProblemMessage : null,
+          )
         : SaveOutcome(SaveStatus.rejected, remaining.error);
   }
 
@@ -712,10 +730,31 @@ class TransactionStore extends ChangeNotifier {
   }
 
   Future<http.Response> _send(Future<http.Response> Function() request) async {
+    final userId = _userId;
+    final http.Response response;
     try {
-      return await request().timeout(_requestTimeout);
+      response = await request().timeout(_requestTimeout);
     } catch (_) {
       throw const _Unreachable();
+    }
+    if (_userId == userId) _noteAccountStatus(response);
+    // Every other change would get the same answer, so stop for now.
+    if (response.statusCode == 403) throw const _Unreachable();
+    return response;
+  }
+
+  void _noteAccountStatus(http.Response response) {
+    if (response.statusCode < 300) {
+      _hasAccountProblem = false;
+    } else if (response.statusCode == 403) {
+      // Only our API answers with a JSON error; a Wi-Fi login page doesn't.
+      try {
+        _hasAccountProblem =
+            (jsonDecode(response.body) as Map<String, dynamic>)['error']
+                is String;
+      } catch (_) {
+        // Not our server.
+      }
     }
   }
 

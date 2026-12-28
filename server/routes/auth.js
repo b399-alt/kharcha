@@ -20,6 +20,14 @@ const {
 } = require('../utils/session_tokens');
 const asyncHandler = require('../utils/async_handler');
 const { logger } = require('../utils/logger');
+const { passwordResetEmail, verificationEmail } = require('../utils/email_templates');
+const {
+  emailVerifiedPage,
+  passwordUpdatedPage,
+  resetPasswordPage,
+  resetProblemPage,
+  verificationProblemPage,
+} = require('../utils/link_pages');
 const { invalidateTransactionLists } = require('../utils/transaction_cache');
 const {
   createEmailToken,
@@ -134,9 +142,7 @@ router.post('/signup', asyncHandler(async (req, res) => {
       `${process.env.KHARCHA_PUBLIC_API_URL || ''}/api/auth/verify-email`}?token=${encodeURIComponent(verificationToken)}`;
     await sendEmail({
       to: normalizedEmail,
-      subject: 'Verify your Kharcha account',
-      text: `Verify your Kharcha account: ${verifyUrl}`,
-      html: `<p>Verify your Kharcha account:</p><p><a href="${verifyUrl}">Verify email</a></p>`,
+      ...verificationEmail(verifyUrl),
     });
   } catch (error) {
     if (createdUser && error.statusCode) {
@@ -188,7 +194,7 @@ router.post('/login', asyncHandler(async (req, res) => {
 router.get('/verify-email', asyncHandler(async (req, res) => {
   const token = req.query?.token;
   if (typeof token !== 'string' || token.length < 20 || token.length > 128) {
-    return res.status(400).send('Invalid or expired verification link.');
+    return res.status(400).type('html').send(verificationProblemPage());
   }
 
   const user = await User.findOne({
@@ -196,17 +202,17 @@ router.get('/verify-email', asyncHandler(async (req, res) => {
     emailVerificationExpiresAt: { $gt: new Date() },
   }).select('+emailVerificationTokenHash');
   if (!user) {
-    return res.status(400).send('Invalid or expired verification link.');
+    return res.status(400).type('html').send(verificationProblemPage());
   }
 
-  user.emailVerified = true;
-  user.emailVerifiedAt = new Date();
-  user.emailVerificationTokenHash = null;
-  user.emailVerificationExpiresAt = null;
-  await user.save();
-  return res.send(
-    '<html><body><h1>Email verified</h1><p>You can now sign in to Kharcha.</p></body></html>',
-  );
+  // Mail apps and browsers often open a link more than once, so it keeps
+  // working until it expires. Repeats change nothing and grant nothing.
+  if (user.emailVerified === false) {
+    user.emailVerified = true;
+    user.emailVerifiedAt = new Date();
+    await user.save();
+  }
+  return res.type('html').send(emailVerifiedPage());
 }));
 
 router.post('/resend-verification', asyncHandler(async (req, res) => {
@@ -230,9 +236,7 @@ router.post('/resend-verification', asyncHandler(async (req, res) => {
       `${process.env.KHARCHA_PUBLIC_API_URL || ''}/api/auth/verify-email`}?token=${encodeURIComponent(token)}`;
     sendEmailInBackground({
       to: normalizedEmail,
-      subject: 'Verify your Kharcha account',
-      text: `Verify your Kharcha account: ${verifyUrl}`,
-      html: `<p>Verify your Kharcha account:</p><p><a href="${verifyUrl}">Verify email</a></p>`,
+      ...verificationEmail(verifyUrl),
     });
   }
 
@@ -262,9 +266,7 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
       `${process.env.KHARCHA_PUBLIC_API_URL || ''}/api/auth/reset-password`}?token=${encodeURIComponent(token)}`;
     sendEmailInBackground({
       to: normalizedEmail,
-      subject: 'Reset your Kharcha password',
-      text: `Reset your Kharcha password: ${resetUrl}`,
-      html: `<p>Reset your Kharcha password:</p><p><a href="${resetUrl}">Reset password</a></p>`,
+      ...passwordResetEmail(resetUrl),
     });
   }
 
@@ -276,57 +278,54 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
 router.get('/reset-password', asyncHandler(async (req, res) => {
   const token = req.query?.token;
   if (typeof token !== 'string' || token.length < 20 || token.length > 128) {
-    return res.status(400).send('Invalid or expired reset link.');
+    return res.status(400).type('html').send(resetProblemPage());
   }
   const user = await User.findOne({
     passwordResetTokenHash: hashEmailToken(token),
     passwordResetExpiresAt: { $gt: new Date() },
   }).select('+passwordResetTokenHash');
   if (!user) {
-    return res.status(400).send('Invalid or expired reset link.');
+    return res.status(400).type('html').send(resetProblemPage());
   }
 
-  const escapedToken = token.replaceAll('&', '&amp;').replaceAll('"', '&quot;');
-  return res.type('html').send(`<!doctype html><html><body>
-    <h1>Reset your Kharcha password</h1>
-    <form method="post" action="/api/auth/reset-password">
-      <input type="hidden" name="token" value="${escapedToken}">
-      <label>New password <input type="password" name="newPassword" minlength="12" required></label>
-      <button type="submit">Reset password</button>
-    </form>
-  </body></html>`);
+  return res.type('html').send(resetPasswordPage({ token }));
 }));
 
 router.post('/reset-password', asyncHandler(async (req, res) => {
   const token = req.body?.token;
   const newPassword = req.body?.newPassword;
+  // The web page submits a form and needs a page back; the API returns JSON.
+  const fromPage = Boolean(req.is('application/x-www-form-urlencoded'));
+  const invalidLink = () => (fromPage
+    ? res.status(400).type('html').send(resetProblemPage())
+    : res.status(400).json({ error: 'Invalid or expired reset link.' }));
   if (typeof token !== 'string' || token.length < 20 || token.length > 128) {
-    return res.status(400).json({ error: 'Invalid or expired reset link.' });
+    return invalidLink();
   }
   if (!validPassword(newPassword)) {
-    return res.status(400).json({
-      error: `Password must be at least 12 characters and no more than ${MAX_PASSWORD_BYTES} UTF-8 bytes.`,
-    });
+    const error = `Password must be at least 12 characters and no more than ${MAX_PASSWORD_BYTES} UTF-8 bytes.`;
+    return fromPage
+      ? res.status(400).type('html').send(resetPasswordPage({
+        token,
+        error: typeof newPassword === 'string' && newPassword.length >= 12
+          ? 'That password is too long. Choose a shorter one.'
+          : 'That password is too short. Use at least 12 characters.',
+      }))
+      : res.status(400).json({ error });
   }
 
   const user = await User.findOne({
     passwordResetTokenHash: hashEmailToken(token),
     passwordResetExpiresAt: { $gt: new Date() },
   }).select('+passwordResetTokenHash');
-  if (!user) {
-    return res.status(400).json({ error: 'Invalid or expired reset link.' });
-  }
+  if (!user) return invalidLink();
 
   user.passwordHash = await hashPassword(newPassword);
   user.passwordResetTokenHash = null;
   user.passwordResetExpiresAt = null;
   await user.save();
   await Session.deleteMany({ userId: user._id });
-  if (req.is('application/x-www-form-urlencoded')) {
-    return res.type('html').send(
-      '<html><body><h1>Password updated</h1><p>You can now sign in to Kharcha.</p></body></html>',
-    );
-  }
+  if (fromPage) return res.type('html').send(passwordUpdatedPage());
   return res.json({ success: true });
 }));
 

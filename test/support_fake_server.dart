@@ -19,6 +19,9 @@ class FakeServer {
   /// Requests are carried out but the reply never arrives.
   bool loseReplies = false;
   bool refuse = false;
+
+  /// The account itself is refused, whatever it asks for.
+  bool refuseAccount = false;
   final Map<String, Map<String, dynamic>> expenses = {};
   final Map<String, (String id, String body)> _keys = {};
   final List<http.Request> requests = [];
@@ -42,6 +45,11 @@ class FakeServer {
     final path = request.url.pathSegments;
     final id = path.length > 2 ? path[2] : null;
     if (path[1] != 'transactions') return json(404, {'error': 'Not found.'});
+    if (refuseAccount) {
+      return json(403, {
+        'error': 'You are not allowed to perform this action.',
+      });
+    }
     if (refuse && request.method != 'GET') {
       return json(400, {'error': 'Refused by test.'});
     }
