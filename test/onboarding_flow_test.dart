@@ -47,7 +47,8 @@ void main() {
       expect(find.text('See where money goes'), findsOneWidget);
 
       // Slide 3 -> Login screen
-      await tester.tap(find.text('Get Started'));
+      expect(find.text('Start using Kharcha'), findsOneWidget);
+      await tester.tap(find.text('Log in or sign up'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('Welcome back'), findsOneWidget);

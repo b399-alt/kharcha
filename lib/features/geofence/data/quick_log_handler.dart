@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import '../../../core/config/api_config.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/services/auth_service.dart' show guestUserId;
 import '../../../core/services/auth_token_store.dart';
 import '../../../core/services/local_expense_store.dart';
 import '../../../core/services/sync_policy.dart';
@@ -200,6 +201,14 @@ Future<QuickLogResult> saveQuickLogTransaction(
 
   // Store the amount before anything that can fail or be killed by Android.
   final queue = await _QuickLogQueue.open(readUserId, expense);
+  if (queue != null && queue.isGuest) {
+    // Without an account, being stored here is all there is to do.
+    return QuickLogResult(
+      QuickLogStatus.saved,
+      amount: amount,
+      placeName: placeName,
+    );
+  }
   QuickLogResult failed(QuickLogStatus status, {int? statusCode}) =>
       QuickLogResult(
         queue != null ? QuickLogStatus.queued : status,
@@ -264,6 +273,8 @@ class _QuickLogQueue {
   final String _userId;
   final PendingChange _change;
 
+  bool get isGuest => _userId == guestUserId;
+
   /// Returns null if the account or the phone's storage is unavailable, in
   /// which case the amount can only be sent directly.
   static Future<_QuickLogQueue?> open(
@@ -280,7 +291,7 @@ class _QuickLogQueue {
         transaction: expense,
         queuedAt: DateTime.now(),
         // About to be sent, so retries must repeat exactly this version.
-        sent: expense,
+        sent: userId == guestUserId ? null : expense,
       );
       await LocalExpenseStore.instance
           .putPending(userId, change)

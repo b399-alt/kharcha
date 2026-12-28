@@ -184,16 +184,19 @@ class GeofenceManager {
     // stop's centre), not the current position - by the time an exit is
     // confirmed the user is 100m+ away, so geocoding here would describe
     // wherever they walked to instead of the place they left.
-    final resolved = await OsmGeocodingService.instance.reverseGeocode(
+    final found = await OsmGeocodingService.instance.reverseGeocode(
       lat: visit.lat,
       lng: visit.lng,
     );
+    // With no answer (offline, or no account), reuse the name the user gave
+    // this spot before.
+    final resolved = found ?? rememberedPlace(visit.lat, visit.lng);
 
     final placeName =
         resolved?.placeName ??
         'Location near ${visit.lat.toStringAsFixed(4)}, '
             '${visit.lng.toStringAsFixed(4)}';
-    final area = resolved?.area ?? 'Reverse geocoding unavailable right now';
+    final area = resolved?.area ?? '';
 
     final payload = jsonEncode({
       'visitId': visit.enteredAt.microsecondsSinceEpoch.toString(),
@@ -203,6 +206,7 @@ class GeofenceManager {
       'leftAt': visit.leftAt.toUtc().toIso8601String(),
       'placeName': placeName,
       'area': area,
+      'nameIsGuess': found == null,
       'category': resolved == null
           ? 'other'
           : _categoryFor(resolved.placeName, resolved.category),
@@ -216,6 +220,31 @@ class GeofenceManager {
           : 'You just left a place Kharcha was watching. Tap to log it.',
       payload: payload,
     );
+  }
+
+  static const _samePlaceMeters = 50;
+
+  /// The nearest place, within a few steps, that already has an expense with
+  /// a real name.
+  @visibleForTesting
+  OsmPlace? rememberedPlace(double lat, double lng) {
+    Transaction? nearest;
+    var nearestDistance = _samePlaceMeters.toDouble();
+    for (final t in TransactionStore.instance.transactions) {
+      final tLat = t.latitude, tLng = t.longitude;
+      if (tLat == null || tLng == null || isUnnamedPlace(t.placeName)) continue;
+      final distance = Geolocator.distanceBetween(lat, lng, tLat, tLng);
+      if (distance > nearestDistance) continue;
+      nearest = t;
+      nearestDistance = distance;
+    }
+    return nearest == null
+        ? null
+        : OsmPlace(
+            placeName: nearest.placeName,
+            area: nearest.area,
+            category: nearest.category,
+          );
   }
 
   /// The category the user last chose for this place, or [suggested].
@@ -261,6 +290,7 @@ class GeofenceManager {
       leftAt: DateTime.tryParse(data['leftAt'] as String? ?? '')?.toLocal(),
       placeName: data['placeName'] as String? ?? 'Unknown place',
       area: data['area'] as String? ?? '',
+      nameIsGuess: data['nameIsGuess'] == true,
       category: knownCategory(data['category']),
       exitTime: formatTime12h(DateTime.now()),
       visitMinutes: (data['visitMinutes'] as num?)?.toInt() ?? 0,
@@ -290,7 +320,7 @@ class GeofenceManager {
     final occurredAt = place.leftAt ?? now;
     final expense = Transaction(
       id: place.visitId == null ? const Uuid().v4() : 'visit-${place.visitId}',
-      placeName: place.placeName,
+      placeName: result.placeName ?? place.placeName,
       area: place.area,
       category: result.category,
       amount: result.amount,

@@ -94,8 +94,12 @@ class _SplashScreenState extends State<SplashScreen>
   /// silently and they land straight on the Dashboard, since there's
   /// nothing left for them to grant or confirm.
   Future<Widget> _determineDestination() async {
-    final hasSession = await AuthController.instance.tryRestoreSession();
-    if (!hasSession) return const OnboardingScreen();
+    final auth = AuthController.instance;
+    final wasGuest = auth.wasGuest();
+    if (!await auth.tryRestoreSession()) {
+      if (!await wasGuest) return const OnboardingScreen();
+      await auth.startAsGuest();
+    }
 
     // With an earlier download to show there is no need to hold the splash
     // screen for the server; the list refreshes once it answers.

@@ -10,12 +10,18 @@ import '../../../../shared/widgets/offline_banner.dart';
 import '../../../../shared/widgets/type_toggle.dart';
 import '../pages/split_expense_screen.dart';
 
+/// Whether [name] is only the coordinates used when no name is known.
+bool isUnnamedPlace(String name) => name.startsWith('Location near ');
+
 /// Where the user was, as resolved by reverse-geocoding the geofence exit.
 class VisitedPlace {
   final String? visitId;
   final DateTime? leftAt;
   final String placeName;
   final String area;
+
+  /// The name wasn't looked up for this visit, so the user can correct it.
+  final bool nameIsGuess;
   final String category;
   final String exitTime;
   final int visitMinutes;
@@ -27,6 +33,7 @@ class VisitedPlace {
     this.leftAt,
     required this.placeName,
     required this.area,
+    this.nameIsGuess = false,
     required this.category,
     required this.exitTime,
     required this.visitMinutes,
@@ -37,6 +44,9 @@ class VisitedPlace {
 
 class SpendPromptResult {
   final double amount;
+
+  /// The name the user typed, if they were asked for one.
+  final String? placeName;
   final String category;
   final String expenseType;
   final String paymentMethod;
@@ -44,6 +54,7 @@ class SpendPromptResult {
 
   const SpendPromptResult({
     required this.amount,
+    this.placeName,
     required this.category,
     required this.expenseType,
     required this.paymentMethod,
@@ -95,6 +106,9 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
   String _expenseType = 'personal';
   String _paymentMethod = 'cash';
   final _clientTagController = TextEditingController();
+  late final _placeController = TextEditingController(
+    text: isUnnamedPlace(widget.place.placeName) ? '' : widget.place.placeName,
+  );
   bool _showTypeToggle = true;
 
   @override
@@ -134,9 +148,13 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
   }
 
   void _save() {
+    final typedPlace = _placeController.text.trim();
     Navigator.of(context).pop(
       SpendPromptResult(
         amount: _amount,
+        placeName: widget.place.nameIsGuess && typedPlace.isNotEmpty
+            ? typedPlace
+            : null,
         category: _category,
         expenseType: _expenseType,
         paymentMethod: _paymentMethod,
@@ -159,11 +177,13 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
   @override
   void dispose() {
     _clientTagController.dispose();
+    _placeController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final category = kCategories.firstWhere(
       (c) => c.key == _category,
       orElse: () => kCategories.last,
@@ -192,7 +212,7 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
               ),
               Expanded(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 16, 24, 8),
+                  padding: EdgeInsets.fromLTRB(24, 16, 24, 8 + keyboard),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -341,9 +361,25 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(widget.place.placeName, style: KharchaTypography.title),
-              const SizedBox(height: 2),
-              Text(widget.place.area, style: KharchaTypography.caption),
+              if (widget.place.nameIsGuess)
+                TextField(
+                  key: const Key('spendPromptPlaceName'),
+                  controller: _placeController,
+                  maxLength: 80,
+                  textCapitalization: TextCapitalization.words,
+                  style: KharchaTypography.body,
+                  decoration: const InputDecoration(
+                    labelText: 'Place name',
+                    hintText: 'Where were you?',
+                    counterText: '',
+                  ),
+                )
+              else
+                Text(widget.place.placeName, style: KharchaTypography.title),
+              if (widget.place.area.isNotEmpty) ...[
+                const SizedBox(height: 2),
+                Text(widget.place.area, style: KharchaTypography.caption),
+              ],
               const SizedBox(height: 8),
               Text(
                 'Left ${widget.place.exitTime} · ${widget.place.visitMinutes} min visit',
@@ -354,6 +390,7 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
             ],
           ),
         ),
+        const SizedBox(width: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           decoration: BoxDecoration(

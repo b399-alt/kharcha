@@ -210,6 +210,13 @@ transaction, while a different payload receives HTTP 409.
   operational review. These code changes do not by themselves establish that
   a deployment is secure.
 
+## Using the app without an account
+
+Nobody has to sign up. Without an account, expenses and settings are kept only
+on the phone, under the reserved id `guest`, and nothing is sent to the API, so
+place lookup is unavailable. On login the app asks before moving those expenses
+into the account's upload queue; see `lib/core/services/guest_data.dart`.
+
 ## Offline storage and sync
 
 Every added, edited, or deleted expense is written to the app's private

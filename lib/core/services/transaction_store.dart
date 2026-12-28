@@ -50,7 +50,8 @@ bool isTemporaryFailure(int statusCode) =>
 /// Holds the signed-in user's expenses. The server's MongoDB collection is
 /// the source of truth; every change is written to [LocalExpenseStore] first
 /// and then uploaded, so nothing the user enters depends on the network or on
-/// the app staying alive. Local files are separated by account id. A
+/// the app staying alive. Local files are separated by account id. Without an
+/// account the waiting changes simply are the expenses: nothing is sent. A
 /// `ChangeNotifier` singleton, same pattern as
 /// AuthController/CurrencyController.
 class TransactionStore extends ChangeNotifier {
@@ -99,7 +100,9 @@ class TransactionStore extends ChangeNotifier {
   bool get hasAccountProblem => _hasAccountProblem;
   bool _hasAccountProblem = false;
 
-  int get pendingCount => _pending.length;
+  bool get _isGuest => _userId == guestUserId;
+
+  int get pendingCount => _isGuest ? 0 : _pending.length;
   bool get isSyncing => _syncing != null;
 
   /// Uploads waiting changes whenever a connection appears.
@@ -123,6 +126,11 @@ class TransactionStore extends ChangeNotifier {
       final cached = await _local.readCache(userId);
       await _readPending(userId);
       if (_userId != userId) return false;
+      if (_isGuest) {
+        isLoaded = true;
+        _rebuild();
+        return true;
+      }
       if (cached != null && !isLoaded) {
         _confirmed = cached;
         isLoaded = true;
@@ -152,6 +160,12 @@ class TransactionStore extends ChangeNotifier {
     notifyListeners();
     await restoreLocal();
     if (!current()) return;
+    if (_isGuest) {
+      isLoading = false;
+      if (!isLoaded) loadError = "Couldn't read the expenses on this phone.";
+      notifyListeners();
+      return;
+    }
     isLoading = !isLoaded;
 
     try {
@@ -260,6 +274,16 @@ class TransactionStore extends ChangeNotifier {
   Future<SaveOutcome> update(Transaction transaction) async {
     final userId = _requireUser();
     final waiting = _pending[transaction.id];
+    if (_isGuest) {
+      return _save(
+        userId,
+        PendingChange(
+          op: PendingOp.create,
+          transaction: transaction,
+          queuedAt: waiting?.queuedAt ?? DateTime.now(),
+        ),
+      );
+    }
     if (waiting != null && waiting.isNew) {
       if (waiting.error != null) {
         // The refused version used up its key, so start a new expense.
@@ -297,6 +321,15 @@ class TransactionStore extends ChangeNotifier {
   Future<SaveOutcome> delete(String id) async {
     final userId = _requireUser();
     final waiting = _pending[id];
+    if (_isGuest) {
+      try {
+        await _forget(userId, id);
+      } catch (_) {
+        throw const TransactionException("Couldn't delete this. Try again.");
+      }
+      _rebuild();
+      return const SaveOutcome(SaveStatus.synced);
+    }
     if (waiting != null && waiting.isNew) {
       final neverSent = waiting.sent == null && _syncing == null;
       if (neverSent || waiting.error != null) {
@@ -342,6 +375,16 @@ class TransactionStore extends ChangeNotifier {
   }
 
   Future<void> _deleteEverything(String userId) async {
+    if (userId != guestUserId) await _deleteOnServer();
+    await _local.clearAll(userId);
+    if (_userId != userId) return;
+    _pendingRevision++;
+    _pending.clear();
+    _confirmed = [];
+    _rebuild();
+  }
+
+  Future<void> _deleteOnServer() async {
     final http.Response response;
     try {
       response = await ApiClient.instance.delete(
@@ -357,12 +400,6 @@ class TransactionStore extends ChangeNotifier {
       throw TransactionException(_errorMessage(response));
     }
     _serverRevision++;
-    await _local.clearAll(userId);
-    if (_userId != userId) return;
-    _pendingRevision++;
-    _pending.clear();
-    _confirmed = [];
-    _rebuild();
   }
 
   String _requireUser() {
@@ -410,6 +447,8 @@ class TransactionStore extends ChangeNotifier {
         _maybeNotifyBudgetThreshold(before: before, after: transactions),
       );
     }
+
+    if (_isGuest) return const SaveOutcome(SaveStatus.synced);
 
     await syncPending().timeout(_saveWait, onTimeout: () => false);
     final remaining = _pending[change.id];
@@ -478,6 +517,14 @@ class TransactionStore extends ChangeNotifier {
   }
 
   void _rebuild() {
+    if (_isGuest) {
+      transactions = [
+        for (final change in _pending.values)
+          change.transaction.copyWithPending(false),
+      ]..sort((a, b) => b.date.compareTo(a.date));
+      notifyListeners();
+      return;
+    }
     transactions = [
       for (final change in _pending.values)
         if (change.op == PendingOp.create)
@@ -505,6 +552,7 @@ class TransactionStore extends ChangeNotifier {
       if (userId == null) return false;
       // Pick up amounts typed into a notification while the app was closed.
       await _readPending(userId);
+      if (_isGuest) return true;
       if (_pending.values.every((change) => change.error != null)) return true;
       if (!await SyncPolicy.canSync()) return false;
 
@@ -538,7 +586,7 @@ class TransactionStore extends ChangeNotifier {
 
   void _scheduleRetry(bool reachable) {
     _retryTimer?.cancel();
-    if (_pending.values.every((change) => change.error != null)) {
+    if (_isGuest || _pending.values.every((change) => change.error != null)) {
       _retryDelay = _firstRetry;
       return;
     }

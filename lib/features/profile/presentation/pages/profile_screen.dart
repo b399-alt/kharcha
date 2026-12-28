@@ -23,6 +23,9 @@ import '../../../geofence/data/geofence_manager.dart';
 import '../../../geofence/presentation/location_tracking_toggle.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
 import '../../../../core/services/notification_service.dart';
+import '../../../../core/services/guest_data.dart';
+import '../../../auth_onboarding/presentation/pages/login_screen.dart';
+import '../../../auth_onboarding/presentation/widgets/guest_data_prompt.dart';
 import 'edit_profile_screen.dart';
 
 /// Must stay in step with the server's `minDwellMinutes` enum and Budget
@@ -49,11 +52,35 @@ class _ProfileScreenState extends State<ProfileScreen> {
   bool _isLoggingOutAll = false;
   bool _isDeletingAccount = false;
 
+  /// Expenses recorded without an account and not added to this one.
+  int _guestExpenses = 0;
+
+  bool get _isGuest => AuthController.instance.isGuest;
+
   @override
   void initState() {
     super.initState();
     _loadLocalSettings();
     _loadVersion();
+    _countGuestExpenses();
+  }
+
+  Future<void> _countGuestExpenses() async {
+    final user = AuthController.instance.currentUser;
+    if (user == null || user.isGuest) return;
+    try {
+      final count = (await GuestData.read()).expenseCount;
+      if (mounted) setState(() => _guestExpenses = count);
+    } catch (_) {
+      // The row simply isn't offered.
+    }
+  }
+
+  Future<void> _addGuestExpenses() async {
+    await offerGuestData(context);
+    if (!mounted) return;
+    setState(() {});
+    await _countGuestExpenses();
   }
 
   Future<void> _loadLocalSettings() async {
@@ -249,12 +276,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Your data', style: KharchaTypography.title),
         content: Text(
-          'Expenses are stored on your account. A copy, and any changes still '
-          'waiting to upload, are kept in private storage on this phone. When a stop is confirmed, '
-          'its coordinates are sent to the Kharcha server, which forwards '
-          'them over HTTPS to OpenStreetMap Nominatim to look up the place '
-          'name. If you save the expense, its place and coordinates are '
-          'stored with your account.',
+          _isGuest
+              ? 'Everything is stored only on this phone: your expenses, the '
+                    'places you visited, and your settings. None of it is sent '
+                    'to Kharcha. Uninstalling the app or losing this phone '
+                    'deletes it for good.\n\n'
+                    'If you log in, we ask before adding it to your account.'
+              : 'Expenses are stored on your account. A copy, and any changes still '
+                    'waiting to upload, are kept in private storage on this phone. When a stop is confirmed, '
+                    'its coordinates are sent to the Kharcha server, which forwards '
+                    'them over HTTPS to OpenStreetMap Nominatim to look up the place '
+                    'name. If you save the expense, its place and coordinates are '
+                    'stored with your account.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -277,7 +310,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Delete all data?', style: KharchaTypography.title),
         content: Text(
-          'This permanently deletes every expense saved on your account. '
+          'This permanently deletes every expense saved '
+          '${_isGuest ? 'on this phone' : 'on your account'}. '
           'This cannot be undone.',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
@@ -590,23 +624,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     : '${AuthController.instance.currentUser?.minDwellMinutes ?? 5} min',
                 _isSavingMinDwell ? () {} : _cycleMinDwell,
               ),
-              _toggleRow(
-                FeatherIcons.wifiOff,
-                'Sync only on Wi-Fi',
-                _wifiOnlySync,
-                _setWifiOnlySync,
-              ),
-              ListenableBuilder(
-                listenable: TransactionStore.instance,
-                builder: (context, _) => _valueRow(
-                  FeatherIcons.uploadCloud,
-                  'Waiting to upload',
-                  TransactionStore.instance.isSyncing
-                      ? 'Uploading…'
-                      : '${TransactionStore.instance.pendingCount}',
-                  _uploadNow,
+              if (!_isGuest) ...[
+                _toggleRow(
+                  FeatherIcons.wifiOff,
+                  'Sync only on Wi-Fi',
+                  _wifiOnlySync,
+                  _setWifiOnlySync,
                 ),
-              ),
+                ListenableBuilder(
+                  listenable: TransactionStore.instance,
+                  builder: (context, _) => _valueRow(
+                    FeatherIcons.uploadCloud,
+                    'Waiting to upload',
+                    TransactionStore.instance.isSyncing
+                        ? 'Uploading…'
+                        : '${TransactionStore.instance.pendingCount}',
+                    _uploadNow,
+                  ),
+                ),
+              ],
             ]),
             _buildSection('BUDGET', [
               _valueRow(
@@ -734,27 +770,45 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
               _navRow(FeatherIcons.star, 'Rate the app', _rateApp),
             ]),
-            _buildSection('ACCOUNT', [
-              if (AuthController.instance.currentUser != null)
+            if (_isGuest)
+              _buildSection('ACCOUNT', [
                 _navRow(
-                  FeatherIcons.trash2,
-                  _isDeletingAccount ? 'Deleting account…' : 'Delete account',
-                  _isDeletingAccount ? () {} : _confirmDeleteAccount,
+                  FeatherIcons.userPlus,
+                  'Create a free account',
+                  () => openSignUp(context),
+                ),
+                _navRow(FeatherIcons.logIn, 'Log in', () => openLogin(context)),
+              ])
+            else
+              _buildSection('ACCOUNT', [
+                if (_guestExpenses > 0)
+                  _navRow(
+                    FeatherIcons.plusCircle,
+                    'Add ${expensesLabel(_guestExpenses)} from this phone',
+                    _addGuestExpenses,
+                  ),
+                if (AuthController.instance.currentUser != null)
+                  _navRow(
+                    FeatherIcons.trash2,
+                    _isDeletingAccount ? 'Deleting account…' : 'Delete account',
+                    _isDeletingAccount ? () {} : _confirmDeleteAccount,
+                    danger: true,
+                  ),
+                _navRow(
+                  FeatherIcons.logOut,
+                  'Log out',
+                  _confirmLogOut,
                   danger: true,
                 ),
-              _navRow(
-                FeatherIcons.logOut,
-                'Log out',
-                _confirmLogOut,
-                danger: true,
-              ),
-              _navRow(
-                FeatherIcons.logOut,
-                _isLoggingOutAll ? 'Revoking sessions…' : 'Log out everywhere',
-                _isLoggingOutAll ? () {} : _confirmLogOutAllDevices,
-                danger: true,
-              ),
-            ]),
+                _navRow(
+                  FeatherIcons.logOut,
+                  _isLoggingOutAll
+                      ? 'Revoking sessions…'
+                      : 'Log out everywhere',
+                  _isLoggingOutAll ? () {} : _confirmLogOutAllDevices,
+                  danger: true,
+                ),
+              ]),
           ],
         ),
       ),
@@ -764,7 +818,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget _buildHeader() {
     final user = AuthController.instance.currentUser;
     final name = user?.name ?? 'Guest';
-    final memberSince = user != null
+    final memberSince = _isGuest
+        ? 'Expenses are only on this phone'
+        : user != null
         ? 'Member since ${kMonthNames[user.createdAt.month - 1]} ${user.createdAt.year}'
         : 'Not signed in';
     final photoBase64 = user?.photoBase64;
@@ -783,7 +839,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             ],
           ),
         ),
-        if (user != null)
+        if (user != null && !user.isGuest)
           const Icon(
             FeatherIcons.chevronRight,
             size: 18,
@@ -792,7 +848,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ],
     );
 
-    if (user == null) return row;
+    if (user == null || user.isGuest) return row;
 
     return InkWell(
       onTap: () async {

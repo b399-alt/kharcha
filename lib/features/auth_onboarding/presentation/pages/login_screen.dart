@@ -5,8 +5,25 @@ import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/utils/privacy_policy.dart';
 import '../../../../shared/widgets/auth_text_field.dart';
+import '../../../../main_navigation.dart';
+import '../../../geofence/data/geofence_manager.dart';
+import '../widgets/guest_data_prompt.dart';
+import '../widgets/guest_start_sheet.dart';
+import '../widgets/reset_password_sheet.dart';
 import 'permission_screen.dart';
 import 'signup_screen.dart';
+
+void openLogin(BuildContext context) => Navigator.of(
+  context,
+).push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
+
+/// Opens sign-up on top of the login screen, which is needed next once the
+/// new address is verified.
+void openSignUp(BuildContext context) {
+  final navigator = Navigator.of(context);
+  navigator.push(MaterialPageRoute<void>(builder: (_) => const LoginScreen()));
+  navigator.push(MaterialPageRoute<void>(builder: (_) => const SignUpScreen()));
+}
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -35,13 +52,25 @@ class _LoginScreenState extends State<LoginScreen> {
     final email = _emailController.text.trim();
     final password = _passwordController.text;
 
+    // Someone already using the app has been through the location setup.
+    final wasGuest = AuthController.instance.isGuest;
     setState(() => _isSubmitting = true);
     try {
       await AuthController.instance.logIn(email: email, password: password);
-      await TransactionStore.instance.loadForCurrentUser();
+      TransactionStore.instance.clear();
+      GeofenceManager.instance.setDwellMinutes(
+        AuthController.instance.currentUser?.minDwellMinutes ?? 5,
+      );
       if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const PermissionScreen()),
+      final added = await offerGuestData(context);
+      if (!added) await TransactionStore.instance.loadForCurrentUser();
+      if (!mounted) return;
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute<void>(
+          builder: (_) =>
+              wasGuest ? const MainNavigation() : const PermissionScreen(),
+        ),
+        (route) => false,
       );
     } on AuthException catch (e) {
       if (!mounted) return;
@@ -94,57 +123,8 @@ class _LoginScreenState extends State<LoginScreen> {
     ).push(MaterialPageRoute(builder: (_) => const SignUpScreen()));
   }
 
-  Future<void> _forgotPassword() async {
-    final controller = TextEditingController(text: _emailController.text);
-    final email = await showDialog<String>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: KharchaColors.surfaceElevated,
-        title: const Text('Reset password', style: KharchaTypography.title),
-        content: AuthTextField(
-          label: 'Email',
-          placeholder: 'name@example.com',
-          controller: controller,
-          keyboardType: TextInputType.emailAddress,
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () =>
-                Navigator.of(dialogContext).pop(controller.text.trim()),
-            child: const Text('Send reset link'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (email == null || email.isEmpty) return;
-    if (!_emailPattern.hasMatch(email)) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Enter a valid email address.')),
-      );
-      return;
-    }
-    try {
-      await AuthController.instance.requestPasswordReset(email: email);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'If an account exists for this address, reset instructions were sent.',
-          ),
-        ),
-      );
-    } on AuthException catch (error) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(error.message)));
-    }
+  void _forgotPassword() {
+    showResetPasswordSheet(context, initialEmail: _emailController.text);
   }
 
   @override
@@ -156,7 +136,22 @@ class _LoginScreenState extends State<LoginScreen> {
           padding: const EdgeInsets.symmetric(horizontal: 24.0, vertical: 40.0),
           child: Column(
             children: [
-              const SizedBox(height: 20),
+              if (Navigator.of(context).canPop())
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: IconButton(
+                    onPressed: _isSubmitting
+                        ? null
+                        : () => Navigator.of(context).pop(),
+                    tooltip: 'Back',
+                    icon: const Icon(
+                      Icons.arrow_back,
+                      color: KharchaColors.primary,
+                    ),
+                  ),
+                )
+              else
+                const SizedBox(height: 20),
               Container(
                 width: 64,
                 height: 64,
@@ -295,6 +290,13 @@ class _LoginScreenState extends State<LoginScreen> {
                   ],
                 ),
               ),
+              if (!AuthController.instance.isGuest)
+                TextButton(
+                  onPressed: _isSubmitting
+                      ? null
+                      : () => startWithoutAccount(context),
+                  child: const Text('Continue without an account'),
+                ),
               const SizedBox(height: 8),
               Center(
                 child: TextButton(

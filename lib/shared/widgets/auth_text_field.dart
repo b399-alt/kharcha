@@ -10,6 +10,9 @@ class AuthTextField extends StatefulWidget {
   final String? Function(String?)? validator;
   final IconData? prefixIcon;
   final String? placeholder;
+  final TextInputAction? textInputAction;
+  final VoidCallback? onSubmitted;
+  final bool autofocus;
 
   const AuthTextField({
     super.key,
@@ -20,6 +23,9 @@ class AuthTextField extends StatefulWidget {
     this.obscureText = false,
     this.validator,
     this.placeholder,
+    this.textInputAction,
+    this.onSubmitted,
+    this.autofocus = false,
   });
 
   @override
@@ -51,6 +57,8 @@ class _AuthTextFieldState extends State<AuthTextField> {
   @override
   Widget build(BuildContext context) {
     return Column(
+      // Take only the needed height, or a dialog stretches to fill the screen.
+      mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
@@ -80,6 +88,11 @@ class _AuthTextFieldState extends State<AuthTextField> {
             controller: widget.controller,
             focusNode: _focusNode,
             keyboardType: widget.keyboardType,
+            textInputAction: widget.textInputAction,
+            autofocus: widget.autofocus,
+            onFieldSubmitted: widget.onSubmitted == null
+                ? null
+                : (_) => widget.onSubmitted!(),
             obscureText: _obscureText,
             validator: widget.validator,
             autovalidateMode: widget.validator == null

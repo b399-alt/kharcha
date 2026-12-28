@@ -99,7 +99,9 @@ class TransactionRow extends StatelessWidget {
                     children: [
                       Flexible(
                         child: Text(
-                          '${transaction.area} · ${transaction.timeStamp}',
+                          transaction.area.isEmpty
+                              ? transaction.timeStamp
+                              : '${transaction.area} · ${transaction.timeStamp}',
                           style: KharchaTypography.caption,
                           overflow: TextOverflow.ellipsis,
                         ),

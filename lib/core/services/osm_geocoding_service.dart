@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../config/api_config.dart';
 import '../network/api_client.dart';
+import 'auth_service.dart';
 import '../../shared/models/mock_data.dart';
 
 /// A resolved place name from OpenStreetMap's reverse geocoding.
@@ -27,7 +28,8 @@ class PlaceSuggestion {
 }
 
 /// Calls Kharcha's authenticated geocoding proxy. The server owns provider
-/// selection, shared rate limiting, and result caching.
+/// selection, shared rate limiting, and result caching. Without an account
+/// nothing is looked up, so visits never leave the phone.
 class OsmGeocodingService {
   OsmGeocodingService._();
 
@@ -35,7 +37,7 @@ class OsmGeocodingService {
 
   Future<List<PlaceSuggestion>> autocompletePlaces(String query) async {
     final trimmed = query.trim();
-    if (trimmed.length < 2) return const [];
+    if (trimmed.length < 2 || AuthController.instance.isGuest) return const [];
     try {
       final uri = Uri.parse(
         '${ApiConfig.baseUrl}/api/geocoding/autocomplete',
@@ -77,6 +79,7 @@ class OsmGeocodingService {
     required double lat,
     required double lng,
   }) async {
+    if (AuthController.instance.isGuest) return null;
     try {
       final uri = Uri.parse('${ApiConfig.baseUrl}/api/geocoding/reverse')
           .replace(

@@ -3,6 +3,7 @@ import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/navigation/app_navigator.dart';
+import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/location_permission_service.dart';
 import '../../../../core/services/notification_service.dart';
 import '../../../../main_navigation.dart';
@@ -114,9 +115,10 @@ class _PermissionScreenState extends State<PermissionScreen> {
             'How your data is handled:\n'
             '• Live location readings are evaluated on your device to detect '
             'stops and departures.\n'
-            '• Only the coordinates of a confirmed stop are sent through the '
-            'Kharcha server to OpenStreetMap Nominatim to look up a place '
-            'name.\n'
+            '• If you have an account, only the coordinates of a confirmed '
+            'stop are sent through the Kharcha server to OpenStreetMap '
+            'Nominatim to look up a place name. Without an account they are '
+            'not sent.\n'
             '• Coordinates are stored only if you choose to save a detected '
             'expense.\n'
             '• You can turn location tracking off at any time in Profile or '
@@ -377,10 +379,12 @@ class _PermissionScreenState extends State<PermissionScreen> {
                     'Background reminders depend on Android permissions and battery settings',
               ),
               const SizedBox(height: 16),
-              const _PermissionPoint(
+              _PermissionPoint(
                 icon: FeatherIcons.lock,
-                text:
-                    'A confirmed stop’s coordinates go via Kharcha to OpenStreetMap Nominatim to name the place',
+                text: AuthController.instance.isGuest
+                    ? 'Without an account, the places you visit stay on this '
+                          'phone'
+                    : 'A confirmed stop’s coordinates go via Kharcha to OpenStreetMap Nominatim to name the place',
               ),
               const SizedBox(height: 16),
               const _PermissionPoint(

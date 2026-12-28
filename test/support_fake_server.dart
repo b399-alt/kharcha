@@ -22,6 +22,17 @@ class FakeServer {
 
   /// The account itself is refused, whatever it asks for.
   bool refuseAccount = false;
+
+  /// The monthly budget of the account that logging in signs in to.
+  double accountBudget = 0;
+
+  Map<String, dynamic> get _account => {
+    'id': 'user-a',
+    'name': 'Test',
+    'email': 'test@example.com',
+    'monthlyBudget': accountBudget,
+    'createdAt': '2026-01-01T00:00:00.000Z',
+  };
   final Map<String, Map<String, dynamic>> expenses = {};
   final Map<String, (String id, String body)> _keys = {};
   final List<http.Request> requests = [];
@@ -44,6 +55,18 @@ class FakeServer {
         http.Response(jsonEncode(body), status);
     final path = request.url.pathSegments;
     final id = path.length > 2 ? path[2] : null;
+    if (request.url.path == '/api/auth/login') {
+      return json(200, {
+        'accessToken': 'test-token',
+        'refreshToken': null,
+        'user': _account,
+      });
+    }
+    if (request.url.path == '/api/auth/budget') {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      accountBudget = (body['monthlyBudget'] as num).toDouble();
+      return json(200, {'user': _account});
+    }
     if (path[1] != 'transactions') return json(404, {'error': 'Not found.'});
     if (refuseAccount) {
       return json(403, {

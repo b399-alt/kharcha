@@ -25,6 +25,9 @@
   app's private storage, separated by account
 - App settings
 
+Without an account, expenses, places, budget, and settings exist only here and
+are never sent. Logging in offers to add them; nothing is added without consent.
+
 Android cloud backup and device transfer are disabled for all of it. Signing
 out removes the tokens, profile, and downloaded list. Unsent changes remain
 until that account signs in again, or its data or account is deleted.

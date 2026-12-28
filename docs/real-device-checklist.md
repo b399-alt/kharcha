@@ -28,6 +28,10 @@ Test matrix:
 | Login expiry and refresh | Session refreshes or logout returns to login cleanly |
 | Network interruption | Offline behavior and retry do not duplicate transactions |
 | Offline expense, app killed, reconnect | Expense shows WAITING TO UPLOAD, then uploads exactly once |
+| Start without an account, add expenses, restart the phone | Expenses and budget are still there; nothing is uploaded |
+| Visit without an account | Reminder arrives; the place name can be typed and is suggested next time |
+| Log in after using the app without an account | Asks first; adding uploads each expense exactly once |
+| Choose Not now, then log out | Expenses are still there without an account and were not uploaded |
 | Start the app in airplane mode | Opens to saved expenses without asking to sign in |
 | Inline reply while offline | "Amount kept on this phone" appears; it uploads after the app opens online |
 | Sync only on Wi-Fi, on mobile data | Expense waits, then uploads when Wi-Fi connects |

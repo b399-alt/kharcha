@@ -7,6 +7,7 @@ import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../geofence/presentation/location_tracking_toggle.dart';
+import '../widgets/account_reminder.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
 import '../../../../shared/models/mock_data.dart';
@@ -178,6 +179,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 _buildGreetingRow(),
                 const SizedBox(height: 22),
+                if (AuthController.instance.isGuest)
+                  AccountReminder(expenseCount: all.length),
                 _buildViewToggle(),
                 const SizedBox(height: 12),
                 BalanceCard(

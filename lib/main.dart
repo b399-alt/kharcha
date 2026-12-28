@@ -21,8 +21,10 @@ Future<void> main() async {
 
 /// Sends the user back to sign in when the server ends their session.
 Future<void> _onSessionExpired() async {
-  // Splash and the login screen handle this themselves.
-  if (AuthController.instance.currentUser == null) return;
+  // Splash and the login screen handle this themselves, and there is no
+  // session to end without an account.
+  final auth = AuthController.instance;
+  if (auth.currentUser == null || auth.isGuest) return;
   AuthController.instance.markSessionExpired();
   TransactionStore.instance.clear();
   try {

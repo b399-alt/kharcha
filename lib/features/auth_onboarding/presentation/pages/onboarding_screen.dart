@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
+import '../widgets/guest_start_sheet.dart';
 import 'login_screen.dart';
 
 class _OnboardingSlideData {
@@ -48,15 +49,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _currentPage = 0;
 
-  void _goToLogin() {
-    Navigator.of(
-      context,
-    ).pushReplacement(MaterialPageRoute(builder: (_) => const LoginScreen()));
+  /// Jumps to the last slide, where both ways to start are offered.
+  void _skip() {
+    _pageController.animateToPage(
+      _slides.length - 1,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOut,
+    );
   }
 
   void _onNext() {
     if (_currentPage == _slides.length - 1) {
-      _goToLogin();
+      startWithoutAccount(context);
     } else {
       _pageController.nextPage(
         duration: const Duration(milliseconds: 300),
@@ -85,7 +89,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               child: Padding(
                 padding: const EdgeInsets.only(right: 8, top: 8),
                 child: TextButton(
-                  onPressed: isLastSlide ? null : _goToLogin,
+                  onPressed: isLastSlide ? null : _skip,
                   child: Text(
                     'Skip',
                     style: KharchaTypography.body.copyWith(
@@ -163,12 +167,28 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
-              child: SizedBox(
-                width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _onNext,
-                  child: Text(isLastSlide ? 'Get Started' : 'Next'),
-                ),
+              child: Column(
+                children: [
+                  SizedBox(
+                    width: double.infinity,
+                    child: ElevatedButton(
+                      onPressed: _onNext,
+                      child: Text(isLastSlide ? 'Start using Kharcha' : 'Next'),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  // Always takes its space, so the slides don't jump.
+                  Visibility(
+                    visible: isLastSlide,
+                    maintainSize: true,
+                    maintainAnimation: true,
+                    maintainState: true,
+                    child: TextButton(
+                      onPressed: () => openLogin(context),
+                      child: const Text('Log in or sign up'),
+                    ),
+                  ),
+                ],
               ),
             ),
           ],

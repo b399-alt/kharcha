@@ -2,9 +2,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api_config.dart';
 import '../network/api_client.dart';
 import 'auth_token_store.dart';
+
+/// Stands in for an account id while someone uses the app without one. Server
+/// ids are 24 hexadecimal characters, so it can never match a real account.
+const guestUserId = 'guest';
 
 class AuthUser {
   final String id;
@@ -28,6 +33,9 @@ class AuthUser {
     this.photoBase64,
     required this.createdAt,
   });
+
+  /// Using the app without an account: everything stays on this phone.
+  bool get isGuest => id == guestUserId;
 
   factory AuthUser.fromJson(Map<String, dynamic> json) {
     return AuthUser(
@@ -76,6 +84,70 @@ class AuthController extends ChangeNotifier {
       }).catchError((Object _) {}),
     );
     notifyListeners();
+  }
+
+  static const _guestProfileKey = 'kharcha_guest_profile';
+
+  bool get isGuest => currentUser?.isGuest ?? false;
+
+  /// Starts, or returns to, using the app without an account.
+  Future<void> startAsGuest() async {
+    _sessionEpoch++;
+    final profile =
+        await _readGuestJson() ??
+        {
+          'id': guestUserId,
+          'name': 'Guest',
+          'email': '',
+          'createdAt': DateTime.now().toUtc().toIso8601String(),
+        };
+    await _saveGuestProfile(profile);
+    try {
+      await AuthTokenStore.delete().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      // Secure storage unavailable: the app works, but asks again next time.
+    }
+    _setUser(profile);
+  }
+
+  /// Whether the app was last used without an account.
+  Future<bool> wasGuest() async {
+    try {
+      final id = await AuthTokenStore.readUserId().timeout(
+        const Duration(seconds: 2),
+      );
+      return id == guestUserId;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<AuthUser?> readGuestProfile() async {
+    final json = await _readGuestJson();
+    return json == null ? null : AuthUser.fromJson(json);
+  }
+
+  Future<void> forgetGuestProfile() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_guestProfileKey);
+  }
+
+  Future<Map<String, dynamic>?> _readGuestJson() async {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getString(_guestProfileKey);
+    if (stored == null) return null;
+    try {
+      final json = jsonDecode(stored) as Map<String, dynamic>;
+      AuthUser.fromJson(json);
+      return json;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _saveGuestProfile(Map<String, dynamic> profile) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_guestProfileKey, jsonEncode(profile));
   }
 
   /// Restores the stored session, if any. Someone who has signed in on this
@@ -369,6 +441,13 @@ class AuthController extends ChangeNotifier {
     String path,
     Map<String, dynamic> body,
   ) async {
+    if (isGuest) {
+      // Without an account these settings live on this phone.
+      final profile = {...?await _readGuestJson(), ...body};
+      await _saveGuestProfile(profile);
+      _setUser(profile);
+      return;
+    }
     if (await AuthTokenStore.read() == null) {
       throw const AuthException('You need to be logged in to do that.');
     }

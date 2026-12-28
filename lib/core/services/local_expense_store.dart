@@ -115,6 +115,19 @@ class LocalExpenseStore {
     if (file.existsSync()) file.deleteSync();
   }
 
+  /// Moves every waiting change to another account. Each file is renamed, so
+  /// an interruption leaves every change in exactly one of the two places.
+  Future<void> movePending({required String from, required String to}) async {
+    final source = Directory('${(await _userDirectory(from)).path}/pending');
+    if (!source.existsSync()) return;
+    final target = Directory('${(await _userDirectory(to)).path}/pending')
+      ..createSync(recursive: true);
+    for (final file in source.listSync().whereType<File>()) {
+      if (!file.path.endsWith('.json')) continue;
+      file.renameSync('${target.path}/${file.uri.pathSegments.last}');
+    }
+  }
+
   Future<List<PendingChange>> readPending(String userId) async {
     final directory = Directory(
       '${(await _userDirectory(userId)).path}/pending',
