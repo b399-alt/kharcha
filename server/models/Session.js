@@ -14,6 +14,8 @@ const sessionSchema = new mongoose.Schema({
   lastUsedAt: { type: Date, default: Date.now },
 });
 
+// Looked up whenever a refresh token is not current, to detect reuse.
+sessionSchema.index({ usedRefreshTokenHashes: 1 });
 sessionSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 
 module.exports = mongoose.model('Session', sessionSchema);

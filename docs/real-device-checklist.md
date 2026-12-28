@@ -27,6 +27,13 @@ Test matrix:
 | Edit/delete expense | Dashboard and history totals update |
 | Login expiry and refresh | Session refreshes or logout returns to login cleanly |
 | Network interruption | Offline behavior and retry do not duplicate transactions |
+| Offline expense, app killed, reconnect | Expense shows WAITING TO UPLOAD, then uploads exactly once |
+| Start the app in airplane mode | Opens to saved expenses without asking to sign in |
+| Inline reply while offline | "Amount kept on this phone" appears; it uploads after the app opens online |
+| Sync only on Wi-Fi, on mobile data | Expense waits, then uploads when Wi-Fi connects |
+| Detected cafe, shop, and supermarket | Category is pre-selected sensibly and can be changed |
+| Daily summary and weekly digest | Arrive at the scheduled time, including after a restart |
+| Rate the app | Opens Kharcha's Play Store page (after the listing is live) |
 | App kill/restart | Existing tracking preference and launch-tap payload behave correctly |
 | Account deletion | Account, transactions, and sessions are removed |
 | Upgrade install | Existing session and data survive upgrade |

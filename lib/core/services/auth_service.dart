@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -49,6 +50,8 @@ class AuthException implements Exception {
   const AuthException(this.message);
 }
 
+enum _SessionCheck { valid, ended, unreachable }
+
 /// Talks to the Kharcha auth backend (server/) and holds the signed-in
 /// session. A `ChangeNotifier` singleton, same pattern as CurrencyController
 /// - no provider/riverpod anywhere in this project.
@@ -59,11 +62,31 @@ class AuthController extends ChangeNotifier {
 
   AuthUser? currentUser;
 
-  /// Reads a stored token (if any) and validates it against the server.
-  /// The free-tier server can take up to ~50s to wake from an idle sleep,
-  /// so this uses a generous timeout rather than failing fast. Returns
-  /// true if a valid session was restored.
-  Future<bool> tryRestoreSession() async {
+  /// Changes whenever someone signs in or out, so a slow reply about an
+  /// earlier session can't alter the current one.
+  int _sessionEpoch = 0;
+
+  void _setUser(Map<String, dynamic> json) {
+    currentUser = AuthUser.fromJson(json);
+    // The photo is large and only decorative, so it isn't kept for offline.
+    unawaited(
+      AuthTokenStore.writeUser({
+        ...json,
+        'photoBase64': null,
+      }).catchError((Object _) {}),
+    );
+    notifyListeners();
+  }
+
+  /// Restores the stored session, if any. Someone who has signed in on this
+  /// phone before gets straight in when the server is unreachable or still
+  /// waking up; the session is then checked in the background. Returns false
+  /// only if there is no session or the server has ended it.
+  Future<bool> tryRestoreSession({
+    Duration serverWait = const Duration(seconds: 4),
+  }) async {
+    final epoch = ++_sessionEpoch;
+    AuthUser? cached;
     try {
       // The platform channel behind secure storage has no host-side
       // implementation in a plain widget-test environment and can hang
@@ -73,26 +96,62 @@ class AuthController extends ChangeNotifier {
         const Duration(seconds: 2),
       );
       if (session == null) return false;
+      final stored = await AuthTokenStore.readUser().timeout(
+        const Duration(seconds: 2),
+      );
+      if (stored != null) cached = AuthUser.fromJson(stored);
+    } catch (_) {
+      // Secure storage unavailable or unreadable: ask the user to sign in.
+      return false;
+    }
 
+    final check = _checkSession(epoch);
+    if (cached == null) return await check == _SessionCheck.valid;
+
+    final result = await check.timeout(
+      serverWait,
+      onTimeout: () => _SessionCheck.unreachable,
+    );
+    if (result == _SessionCheck.ended) return false;
+    if (result == _SessionCheck.unreachable && epoch == _sessionEpoch) {
+      currentUser ??= cached;
+      notifyListeners();
+    }
+    return true;
+  }
+
+  Future<_SessionCheck> _checkSession(int epoch) async {
+    try {
       final response = await ApiClient.instance
           .get(Uri.parse('${ApiConfig.baseUrl}/api/auth/me'))
           .timeout(const Duration(seconds: 60));
+      if (epoch != _sessionEpoch) return _SessionCheck.unreachable;
 
-      if (response.statusCode != 200) {
-        if (response.statusCode == 401) await AuthTokenStore.delete();
-        return false;
+      if (response.statusCode == 401) {
+        // ApiClient removes the session if the server refused to renew it.
+        // If it is still there, renewing merely failed to get through.
+        final session = await AuthTokenStore.readSession();
+        if (session?.refreshToken != null) return _SessionCheck.unreachable;
+        await AuthTokenStore.delete();
+        ApiClient.instance.onSessionExpired?.call();
+        return _SessionCheck.ended;
       }
+      if (response.statusCode != 200) return _SessionCheck.unreachable;
 
       final body = jsonDecode(response.body) as Map<String, dynamic>;
-      currentUser = AuthUser.fromJson(body['user'] as Map<String, dynamic>);
-      notifyListeners();
-      return true;
+      _setUser(body['user'] as Map<String, dynamic>);
+      return _SessionCheck.valid;
     } catch (_) {
-      // Offline, server unreachable, or secure storage unavailable (e.g. no
-      // platform channel in a widget-test host) - fall back to asking the
-      // user to log in again rather than crashing or hanging indefinitely.
-      return false;
+      return _SessionCheck.unreachable;
     }
+  }
+
+  /// The server ended the session: forget who is signed in, but keep the
+  /// account's unsent expenses for when they sign back in.
+  void markSessionExpired() {
+    _sessionEpoch++;
+    currentUser = null;
+    notifyListeners();
   }
 
   /// Signup intentionally returns a non-enumerating response without
@@ -268,9 +327,9 @@ class AuthController extends ChangeNotifier {
         decoded['error'] as String? ?? 'Something went wrong.',
       );
     }
+    _sessionEpoch++;
     await _storeSession(decoded);
-    currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
-    notifyListeners();
+    _setUser(decoded['user'] as Map<String, dynamic>);
   }
 
   Future<void> deleteAccount({required String currentPassword}) async {
@@ -337,8 +396,7 @@ class AuthController extends ChangeNotifier {
       );
     }
 
-    currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
-    notifyListeners();
+    _setUser(decoded['user'] as Map<String, dynamic>);
   }
 
   Future<void> _authRequest(String path, Map<String, dynamic> body) async {
@@ -366,9 +424,9 @@ class AuthController extends ChangeNotifier {
       );
     }
 
+    _sessionEpoch++;
     await _storeSession(decoded);
-    currentUser = AuthUser.fromJson(decoded['user'] as Map<String, dynamic>);
-    notifyListeners();
+    _setUser(decoded['user'] as Map<String, dynamic>);
   }
 
   Map<String, dynamic> _decodeResponse(http.Response response) {
@@ -437,8 +495,10 @@ class AuthController extends ChangeNotifier {
   }
 
   Future<void> _clearLocalSession() async {
+    _sessionEpoch++;
     try {
       await AuthTokenStore.delete();
+      await AuthTokenStore.deleteUser();
     } catch (_) {
       // Clear in-memory state even if the platform keystore is unavailable.
     }

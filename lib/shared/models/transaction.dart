@@ -14,7 +14,12 @@ class Transaction {
   final DateTime date;
   final double? latitude;
   final double? longitude;
+
+  /// True while this version is only on the phone.
   final bool isPending;
+
+  /// Why the server refused this version, if it did.
+  final String? syncError;
 
   const Transaction({
     required this.id,
@@ -30,6 +35,7 @@ class Transaction {
     this.latitude,
     this.longitude,
     this.isPending = false,
+    this.syncError,
   });
 
   bool get hasGpsStamp => latitude != null && longitude != null;
@@ -77,7 +83,7 @@ class Transaction {
     };
   }
 
-  Transaction copyWithPending(bool pending) {
+  Transaction copyWithPending(bool pending, {String? syncError}) {
     return Transaction(
       id: id,
       placeName: placeName,
@@ -92,6 +98,7 @@ class Transaction {
       latitude: latitude,
       longitude: longitude,
       isPending: pending,
+      syncError: syncError,
     );
   }
 

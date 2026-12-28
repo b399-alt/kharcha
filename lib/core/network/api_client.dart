@@ -12,7 +12,12 @@ class ApiClient {
 
   static final instance = ApiClient._();
 
+  static const _refreshRaceWait = Duration(milliseconds: 700);
+
   Future<String?>? _refreshInProgress;
+
+  /// Called once the server has definitively ended the session.
+  void Function()? onSessionExpired;
 
   Future<http.Response> get(
     Uri uri, {
@@ -100,7 +105,12 @@ class ApiClient {
     if (!authenticated || response.statusCode != 401) return response;
 
     final refreshedAccessToken = await _refreshSession();
-    if (refreshedAccessToken == null) return response;
+    if (refreshedAccessToken == null ||
+        // Someone else signed in while this request was running: never
+        // resend one account's request with another account's token.
+        _subject(refreshedAccessToken) != _subject(session?.accessToken)) {
+      return response;
+    }
     return _send(
       method,
       uri,
@@ -109,6 +119,16 @@ class ApiClient {
       token: refreshedAccessToken,
       timeout: timeout,
     );
+  }
+
+  static String? _subject(String? token) {
+    try {
+      final payload = base64Url.normalize(token!.split('.')[1]);
+      final claims = jsonDecode(utf8.decode(base64Url.decode(payload)));
+      return (claims as Map<String, dynamic>)['sub'] as String?;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<http.Response> _send(
@@ -166,7 +186,16 @@ class ApiClient {
           )
           .timeout(const Duration(seconds: 20));
       if (response.statusCode == 401) {
+        // The notification isolate may have refreshed at the same moment;
+        // give it time to store the new session before giving up on ours.
+        for (var attempt = 0; attempt < 3; attempt++) {
+          final latest = await AuthTokenStore.readSession();
+          if (latest == null) return null;
+          if (latest.refreshToken != refreshToken) return latest.accessToken;
+          if (attempt < 2) await Future<void>.delayed(_refreshRaceWait);
+        }
         await AuthTokenStore.delete();
+        onSessionExpired?.call();
         return null;
       }
       if (response.statusCode < 200 || response.statusCode >= 300) return null;

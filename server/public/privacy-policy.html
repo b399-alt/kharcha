@@ -14,11 +14,13 @@
     <ul>
       <li>Account name, email address, password hash, profile photo, monthly budget, and alert preferences.</li>
       <li>Expense amount, date, category, expense type, payment method, place name, notes, client name, and optional coordinates.</li>
+      <li>A copy of your expenses, and changes waiting to upload, kept in the app's private storage on your phone. Signing out removes the copy; changes that have not uploaded stay until you sign in again, delete your data or account, or uninstall the app.</li>
       <li>Location readings used temporarily to detect a confirmed stop and departure.</li>
       <li>Authentication session identifiers and IP/request metadata needed for security and rate limiting.</li>
     </ul>
     <h2>Location</h2>
     <p>Kharcha requests location access only for optional tracking that the user enables. Coordinates are used to detect visits and, after a confirmed stop, are sent through the Kharcha server to OpenStreetMap Nominatim for a place name. Coordinates are stored only when the user saves a detected expense.</p>
+    <p>Place names you type when adding an expense are sent through the Kharcha server to the Photon search service to suggest matching places.</p>
     <h2>Third parties</h2>
     <p>Production infrastructure may include MongoDB hosting, Redis, OpenTelemetry, email delivery, reverse-proxy hosting, and Nominatim-compatible geocoding. Each configured provider processes data under its own agreement and policy.</p>
     <h2>Retention and deletion</h2>

@@ -131,9 +131,13 @@ class TransactionRow extends StatelessWidget {
                 const SizedBox(height: 4),
                 if (transaction.isPending)
                   Text(
-                    'Saving…',
+                    transaction.syncError == null
+                        ? 'WAITING TO UPLOAD'
+                        : 'NOT UPLOADED',
                     style: KharchaTypography.tagLabel.copyWith(
-                      color: KharchaColors.textSecondary,
+                      color: transaction.syncError == null
+                          ? KharchaColors.textSecondary
+                          : KharchaColors.danger,
                     ),
                   )
                 else

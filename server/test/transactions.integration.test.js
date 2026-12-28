@@ -88,11 +88,38 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     .expect(403);
   await api
     .get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`)
-    .expect(200);
+    .expect(200)
+    .expect(/Your email is verified/);
+  // Mail apps and browsers may load the link twice.
+  await api
+    .get(`/api/auth/verify-email?token=${encodeURIComponent(verificationToken)}`)
+    .expect(200)
+    .expect(/Your email is verified/);
+  await api
+    .get(`/api/auth/verify-email?token=${createEmailToken()}`)
+    .expect(400)
+    .expect('Content-Type', /html/)
+    .expect(/This link no longer works/);
   await api
     .post('/api/auth/login')
     .send({ email: unverifiedUser.email, password: 'unverified-password-123' })
     .expect(200);
+  const formToken = createEmailToken();
+  await User.updateOne({ _id: unverifiedUser._id }, {
+    passwordResetTokenHash: hashEmailToken(formToken),
+    passwordResetExpiresAt: new Date(Date.now() + 60_000),
+  });
+  const resetForm = (newPassword) => api
+    .post('/api/auth/reset-password')
+    .type('form')
+    .send({ token: formToken, newPassword });
+  await api.get(`/api/auth/reset-password?token=${formToken}`)
+    .expect(200)
+    .expect(new RegExp(`value="${formToken}"`));
+  await resetForm('short').expect(400).expect(/That password is too short/);
+  await resetForm('form-reset-password-123').expect(200).expect(/Your password is changed/);
+  await resetForm('form-reset-password-456').expect(400).expect(/This link no longer works/);
+
   const resetToken = createEmailToken();
   unverifiedUser.passwordResetTokenHash = hashEmailToken(resetToken);
   unverifiedUser.passwordResetExpiresAt = new Date(Date.now() + 60_000);
@@ -105,6 +132,40 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     .post('/api/auth/login')
     .send({ email: unverifiedUser.email, password: 'new-reset-password-123' })
     .expect(200);
+
+  // Two requests racing with one refresh token: one wins, neither ends the
+  // session. The same old token turning up later does end it.
+  const login = await api
+    .post('/api/auth/login')
+    .send({ email: unverifiedUser.email, password: 'new-reset-password-123' })
+    .expect(200);
+  const oldToken = login.body.refreshToken;
+  const race = await Promise.all([1, 2].map(() => api
+    .post('/api/auth/refresh')
+    .send({ refreshToken: oldToken })));
+  assert.deepEqual(race.map((r) => r.status).sort(), [200, 401]);
+  const winner = race.find((r) => r.status === 200).body;
+  await api.get('/api/auth/me')
+    .set('Authorization', `Bearer ${winner.accessToken}`)
+    .expect(200)
+    .expect('Cache-Control', 'no-store');
+  await Session.updateMany(
+    { userId: unverifiedUser._id },
+    { $set: { lastUsedAt: new Date(Date.now() - 60_000) } },
+  );
+  await api.post('/api/auth/refresh').send({ refreshToken: oldToken }).expect(401);
+  await api.get('/api/auth/me')
+    .set('Authorization', `Bearer ${winner.accessToken}`)
+    .expect(401);
+
+  const missing = await api.get('/api/nothing-here').expect(404);
+  assert.deepEqual(missing.body, { error: 'Not found.' });
+  await api.get('/api/transactions/%E0%A4%A')
+    .set('Authorization', `Bearer ${firstToken}`)
+    .expect(400);
+  await api.post('/api/auth/login')
+    .send({ email: 'a@example.test', password: 'x'.repeat(40_000) })
+    .expect(413);
 
   const body = {
     placeName: 'Literal .* Market',
@@ -202,6 +263,15 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     .set('Authorization', `Bearer ${secondToken}`)
     .expect(200);
   assert.equal(secondUserList.body.transactions.length, 0);
+  await api
+    .delete(`/api/transactions/${created.body.transaction.id}`)
+    .set('Authorization', `Bearer ${secondToken}`)
+    .expect(404);
+  await api
+    .delete('/api/transactions')
+    .set('Authorization', `Bearer ${secondToken}`)
+    .expect(200);
+  assert.equal(await Transaction.countDocuments({ userId: firstUser._id }), 9);
 
   const originalFetch = global.fetch;
   let geocodingRequests = 0;
@@ -232,6 +302,7 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     return new Response(JSON.stringify({
       name: 'Test Cafe',
       category: 'amenity',
+      type: 'cafe',
       address: {
         road: 'Test Road',
         neighbourhood: 'Thamel',
@@ -257,6 +328,7 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
   assert.deepEqual(place.body, {
     placeName: 'Test Cafe',
     area: 'Thamel, Kathmandu',
+    category: 'food',
   });
   const cachedPlace = await api
     .get('/api/geocoding/reverse?lat=27.7&lng=85.3')
@@ -340,6 +412,27 @@ test('transaction API pages, searches, compresses, and enforces owner/idempotenc
     } else {
       process.env.NODE_ENV = previousNodeEnv;
     }
+  }
+
+  // Repeated wrong passwords are stopped, but successful sign-ins from a
+  // shared address are not.
+  const loginLimitApi = supertest(createApp());
+  for (let i = 0; i < 10; i += 1) {
+    await loginLimitApi
+      .post('/api/auth/login')
+      .send({ email: legacyUser.email, password: 'wrong-password-123' })
+      .expect(401);
+  }
+  await loginLimitApi
+    .post('/api/auth/login')
+    .send({ email: legacyUser.email, password: 'wrong-password-123' })
+    .expect(429);
+  const sharedAddressApi = supertest(createApp());
+  for (let i = 0; i < 12; i += 1) {
+    await sharedAddressApi
+      .post('/api/auth/login')
+      .send({ email: legacyUser.email, password: legacyPassword })
+      .expect(200);
   }
 
   const emailRateLimitApi = supertest(createApp());

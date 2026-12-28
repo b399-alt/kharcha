@@ -181,12 +181,15 @@ transaction, while a different payload receives HTTP 409.
   to Argon2id after a successful login. Passwords require at least 12
   characters and are capped at 256 UTF-8 bytes.
 - Access tokens expire after 15 minutes. Opaque refresh tokens expire after 30
-  days, rotate on use, and are stored as hashes. Reuse of a recently rotated
-  token revokes its session.
+  days, rotate on use, and are stored as hashes. Reuse of a rotated token
+  revokes its session, except within 30 seconds of the rotation, when it is
+  only refused because two requests may have raced.
 - Authenticated requests verify both the JWT and its live server-side session.
   Password changes, account deletion, and logout-all revoke server sessions.
 - Auth and API endpoints are rate-limited; limits use Redis when configured
-  and otherwise are process-local. Helmet headers, strict configured CORS,
+  and otherwise are process-local. Signed-in requests are counted per account
+  because mobile networks share addresses; failed sign-ins are limited both per
+  address and per account. Helmet headers, strict configured CORS,
   request-size limits, HTTPS enforcement, centralized error responses, a
   `user`/`admin` role gate, and owner-scoped transaction queries are enabled.
 - Transaction list responses over 1 KiB are Brotli-compressed when accepted.
@@ -206,6 +209,17 @@ transaction, while a different payload receives HTTP 409.
   network restrictions/TLS, secret management, backups, monitoring, and
   operational review. These code changes do not by themselves establish that
   a deployment is secure.
+
+## Offline storage and sync
+
+Every added, edited, or deleted expense is written to the app's private
+storage before it is sent. If the API can't be reached, the change is shown as
+waiting and is uploaded when a connection returns, the app is opened, or a
+retry timer fires. Each new expense carries an idempotency key and is repeated
+unchanged until the server answers, so a lost reply cannot create a duplicate.
+Changes the server refuses are kept, marked **NOT UPLOADED**, for the user to
+fix or delete. Files are separated by account; see
+`lib/core/services/transaction_store.dart` and `docs/data-inventory.md`.
 
 ## Location reminders and privacy
 
@@ -261,15 +275,17 @@ still required.
 The implementation does not yet satisfy the full production-readiness scope:
 
 - Email verification and password reset are implemented server-side. Production
-  delivery requires `EMAIL_WEBHOOK_URL`, `EMAIL_WEBHOOK_TOKEN` (when required by
+  delivery requires `BREVO_API_KEY` and `EMAIL_FROM`, or `EMAIL_WEBHOOK_URL`, `EMAIL_WEBHOOK_TOKEN` (when required by
   the provider), `KHARCHA_PUBLIC_API_URL`, and either provider-compatible
   verification/reset URLs or the default API routes. The provider credentials
   are server-only and must not be compiled into the app.
   Account deletion is available in the app and requires the current password;
   a public account-deletion URL for the Play listing still must be hosted.
-- Transactions are not offline-first; changes require the API. The mobile app
-  follows cursor pages but currently hydrates them into memory at startup;
-  History uses lazy sliver construction, but incremental network loading is
+- Expenses work offline, but signing up, signing in, budgets, and profile
+  changes need the API. Uploads run while the app or its location service is
+  running; Android does not wake a closed app to upload. If two devices edit
+  the same expense, the last upload wins.
+- The app downloads the full expense list on refresh; incremental loading is
   still needed for very large accounts.
 - Redis is optional. Until `REDIS_URL` is configured, cache reads are bypassed
   and rate limits are per-process, so multiple API replicas need a shared
@@ -290,18 +306,18 @@ The implementation does not yet satisfy the full production-readiness scope:
 - Dashboard, history, reports, map, and expense-entry transaction data use the
   authenticated transaction store; category names and icons are bundled
   reference data, not user-customizable categories.
-- The profile's notification, Wi-Fi-only sync, default expense type, and
-  prompt type-toggle controls are currently local UI state only. They do not
-  persist across restarts or consistently drive application behavior.
+- "Auto-detect currency abroad" switches to USD everywhere outside Nepal, and
+  all conversion rates are fixed approximations built into the app.
+- Tracking does not restart by itself after the phone reboots; it resumes the
+  next time the app is opened.
 - Family classification can be represented, but shared family accounts,
   invitations, and membership permissions are not implemented.
 - Bill splits are not persisted; category-specific budgets, budget history,
   durable/threshold-deduplicated alerts, CSV/JSON export, and multi-currency
   conversion are not implemented.
-- The API does not yet provide email delivery or general audit-log
-  infrastructure. Integration coverage exists for core authentication and
-  transaction behavior, but is not a substitute for production end-to-end,
-  device, and recovery testing.
+- There is no general audit-log infrastructure. Integration coverage exists
+  for core authentication and transaction behavior, but is not a substitute
+  for production end-to-end, device, and recovery testing.
 
 Deploy the backend and mobile app as a coordinated change when changing API
 contracts. Configure the backend URL and secrets independently for development

@@ -2,13 +2,16 @@ const express = require('express');
 const path = require('node:path');
 const cors = require('cors');
 const helmet = require('helmet');
-const { rateLimit } = require('express-rate-limit');
+const { createHash } = require('node:crypto');
+const { ipKeyGenerator, rateLimit } = require('express-rate-limit');
+const jwt = require('jsonwebtoken');
 const authRoutes = require('./routes/auth');
 const transactionRoutes = require('./routes/transactions');
 const geocodingRoutes = require('./routes/geocoding');
 const brotliJson = require('./middleware/brotliJson');
 const { requestLogger } = require('./utils/logger');
 const { createRateLimitStore, getRedisStatus } = require('./utils/redis');
+const { TOKEN_AUDIENCE, TOKEN_ISSUER } = require('./utils/session_tokens');
 const { requestTelemetry } = require('./utils/telemetry');
 
 const trustProxyHops = Number(process.env.TRUST_PROXY_HOPS ?? '1');
@@ -16,7 +19,33 @@ if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 
   throw new Error('TRUST_PROXY_HOPS must be an integer between 0 and 10.');
 }
 
-function makeRateLimit(name, windowMs, limit, message) {
+// Mobile networks put many customers behind one address, so signed-in requests
+// are counted per account. Only a genuine token counts; anything else falls
+// back to the address.
+function accountOrAddress(req) {
+  const header = req.headers.authorization ?? '';
+  if (header.startsWith('Bearer ')) {
+    try {
+      const { sub } = jwt.verify(header.slice(7), process.env.JWT_SECRET, {
+        issuer: TOKEN_ISSUER,
+        audience: TOKEN_AUDIENCE,
+        algorithms: ['HS256'],
+      });
+      if (typeof sub === 'string') return `user:${sub}`;
+    } catch {
+      // Count it against the address instead.
+    }
+  }
+  return ipKeyGenerator(req.ip ?? '');
+}
+
+function loginEmail(req) {
+  const email = req.body?.email;
+  const value = typeof email === 'string' ? email.toLowerCase().trim() : '';
+  return createHash('sha256').update(value).digest('hex');
+}
+
+function makeRateLimit(name, windowMs, limit, message, extra = {}) {
   const options = {
     windowMs,
     limit,
@@ -24,6 +53,7 @@ function makeRateLimit(name, windowMs, limit, message) {
     legacyHeaders: false,
     passOnStoreError: false,
     message: { error: message },
+    ...extra,
   };
   const store = createRateLimitStore(name);
   if (store) options.store = store;
@@ -66,17 +96,21 @@ function createApp() {
     15 * 60 * 1000,
     600,
     'Too many API requests. Try again later.',
+    { keyGenerator: accountOrAddress },
   ));
   app.use('/api/auth/login', makeRateLimit(
     'auth-login',
     15 * 60 * 1000,
     10,
     'Too many authentication attempts. Try again later.',
+    // Only failures count, so people sharing an address can all sign in.
+    { skipSuccessfulRequests: true },
   ));
   app.use('/api/auth/refresh', makeRateLimit(
     'auth-refresh',
     15 * 60 * 1000,
-    30,
+    // Refresh tokens can't be guessed; this only limits load.
+    300,
     'Too many refresh attempts. Try again later.',
   ));
   app.use('/api/auth/signup', makeRateLimit(
@@ -103,8 +137,34 @@ function createApp() {
     10,
     'Too many password-reset attempts. Try again later.',
   ));
-  app.use(express.json({ limit: '2mb' }));
+  // Only these carry a profile photo; everything else is small.
+  app.use(['/api/auth/photo', '/api/auth/signup'], express.json({ limit: '2mb' }));
+  app.use(express.json({ limit: '32kb' }));
   app.use(express.urlencoded({ extended: false, limit: '32kb' }));
+
+  // Guessing one account's password from many addresses.
+  app.use('/api/auth/login', makeRateLimit(
+    'auth-login-account',
+    15 * 60 * 1000,
+    30,
+    'Too many authentication attempts. Try again later.',
+    { keyGenerator: loginEmail, skipSuccessfulRequests: true },
+  ));
+  // Guessing the current password from a borrowed, signed-in phone.
+  const passwordCheckLimit = makeRateLimit(
+    'auth-password-check',
+    15 * 60 * 1000,
+    20,
+    'Too many password attempts. Try again later.',
+    { keyGenerator: accountOrAddress, skipSuccessfulRequests: true },
+  );
+  app.use(['/api/auth/password', '/api/auth/account'], passwordCheckLimit);
+
+  // Personal and financial data must not linger in any cache.
+  app.use('/api', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+  });
   app.use(brotliJson);
   app.use(requestTelemetry);
 
@@ -137,6 +197,8 @@ function createApp() {
   app.use('/api/transactions', transactionRoutes);
   app.use('/api/geocoding', geocodingRoutes);
 
+  app.use((_req, res) => res.status(404).json({ error: 'Not found.' }));
+
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
     if (error.type === 'entity.too.large') {
@@ -147,6 +209,14 @@ function createApp() {
     }
     if (error.name === 'ValidationError' || error.name === 'CastError') {
       return res.status(400).json({ error: 'Request data is invalid.' });
+    }
+    if (error.statusCode === 503) {
+      req.log.error({ errorType: error.name ?? 'Error' }, 'A required service failed.');
+      return res.status(503).json({ error: 'Temporarily unavailable. Try again later.' });
+    }
+    // Malformed requests rejected by Express itself, such as a bad URL.
+    if (error.status >= 400 && error.status < 500) {
+      return res.status(error.status).json({ error: 'The request is invalid.' });
     }
     req.log.error({ errorType: error.name ?? 'Error' }, 'Unhandled API error.');
     return res.status(500).json({ error: 'Internal server error.' });

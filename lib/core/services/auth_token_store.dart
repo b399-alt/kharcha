@@ -9,6 +9,7 @@ class AuthTokenStore {
 
   static const _sessionKey = 'kharcha_auth_session';
   static const _legacyTokenKey = 'kharcha_auth_token';
+  static const _userKey = 'kharcha_cached_user';
   static const _storage = FlutterSecureStorage();
 
   static Future<StoredAuthSession?> readSession() async {
@@ -52,10 +53,29 @@ class AuthTokenStore {
     await _storage.delete(key: _legacyTokenKey);
   }
 
+  /// Drops the tokens but remembers whose they were, so an amount logged
+  /// after a session expires can still be kept for that account.
   static Future<void> delete() async {
     await _storage.delete(key: _sessionKey);
     await _storage.delete(key: _legacyTokenKey);
   }
+
+  /// The profile last confirmed by the server, used to open the app offline.
+  static Future<Map<String, dynamic>?> readUser() async {
+    final stored = await _storage.read(key: _userKey);
+    if (stored == null) return null;
+    final decoded = jsonDecode(stored);
+    return decoded is Map<String, dynamic> ? decoded : null;
+  }
+
+  static Future<String?> readUserId() async =>
+      (await readUser())?['id'] as String?;
+
+  static Future<void> writeUser(Map<String, dynamic> user) =>
+      _storage.write(key: _userKey, value: jsonEncode(user));
+
+  /// Used when the user signs out.
+  static Future<void> deleteUser() => _storage.delete(key: _userKey);
 }
 
 class StoredAuthSession {

@@ -10,6 +10,8 @@ import '../../../core/services/osm_geocoding_service.dart';
 import '../../../core/services/transaction_store.dart';
 import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
+import '../../../shared/utils/save_feedback.dart';
+import '../../../shared/models/mock_data.dart';
 import '../presentation/widgets/spend_prompt_sheet.dart';
 import 'stop_detector.dart';
 
@@ -88,6 +90,15 @@ class GeofenceManager {
     // Permission screen starts it after a fresh grant - whichever runs
     // second must not end up with two live streams both racing the same
     // state machine.
+    if (_positionSubscription != null) return;
+
+    // Without this the stream opens, fails quietly, and the app reports
+    // tracking as on when nothing is being watched.
+    final permission = await Geolocator.checkPermission();
+    if (permission != LocationPermission.always &&
+        permission != LocationPermission.whileInUse) {
+      throw const PermissionDeniedException('Location access is off.');
+    }
     if (_positionSubscription != null) return;
 
     _detector.reset();
@@ -192,6 +203,9 @@ class GeofenceManager {
       'leftAt': visit.leftAt.toUtc().toIso8601String(),
       'placeName': placeName,
       'area': area,
+      'category': resolved == null
+          ? 'other'
+          : _categoryFor(resolved.placeName, resolved.category),
     });
 
     await NotificationService.instance.showSpendPrompt(
@@ -202,6 +216,16 @@ class GeofenceManager {
           : 'You just left a place Kharcha was watching. Tap to log it.',
       payload: payload,
     );
+  }
+
+  /// The category the user last chose for this place, or [suggested].
+  String _categoryFor(String placeName, String suggested) {
+    final previous =
+        TransactionStore.instance.transactions
+            .where((t) => t.placeName == placeName && t.category != 'other')
+            .toList()
+          ..sort((a, b) => b.date.compareTo(a.date));
+    return knownCategory(previous.firstOrNull?.category ?? suggested);
   }
 
   /// Opens the Spend Prompt for a notification that was tapped while the
@@ -237,7 +261,7 @@ class GeofenceManager {
       leftAt: DateTime.tryParse(data['leftAt'] as String? ?? '')?.toLocal(),
       placeName: data['placeName'] as String? ?? 'Unknown place',
       area: data['area'] as String? ?? '',
-      category: 'other',
+      category: knownCategory(data['category']),
       exitTime: formatTime12h(DateTime.now()),
       visitMinutes: (data['visitMinutes'] as num?)?.toInt() ?? 0,
       latitude: lat,
@@ -246,37 +270,45 @@ class GeofenceManager {
 
     showSpendPromptSheet(context, place: place).then((result) {
       if (result == null) return;
-      _saveResult(result, place);
+      _saveResult(result, place, navigatorKey);
     });
   }
 
-  Future<void> _saveResult(SpendPromptResult result, VisitedPlace place) async {
+  /// Test-only: plays the part of a tap on a spend-prompt notification.
+  @visibleForTesting
+  void debugHandleNotificationTap(
+    String payload,
+    GlobalKey<NavigatorState> navigatorKey,
+  ) => _handleNotificationTap(payload, navigatorKey);
+
+  Future<void> _saveResult(
+    SpendPromptResult result,
+    VisitedPlace place,
+    GlobalKey<NavigatorState> navigatorKey,
+  ) {
     final now = DateTime.now();
     final occurredAt = place.leftAt ?? now;
-    try {
-      await TransactionStore.instance.add(
-        Transaction(
-          id: place.visitId == null
-              ? const Uuid().v4()
-              : 'visit-${place.visitId}',
-          placeName: place.placeName,
-          area: place.area,
-          category: place.category,
-          amount: result.amount,
-          timeStamp: formatTime12h(occurredAt),
-          expenseType: result.expenseType,
-          paymentMethod: result.paymentMethod,
-          clientTag: result.clientTag,
-          date: occurredAt,
-          latitude: place.latitude,
-          longitude: place.longitude,
-        ),
-      );
-    } on TransactionException catch (e) {
-      // Best-effort, same as the rest of the geofence flow - there's no
-      // reliable UI surface left open by the time this resolves (the Spend
-      // Prompt sheet has already closed).
-      debugPrint('Failed to save geofence expense: ${e.message}');
-    }
+    final expense = Transaction(
+      id: place.visitId == null ? const Uuid().v4() : 'visit-${place.visitId}',
+      placeName: place.placeName,
+      area: place.area,
+      category: result.category,
+      amount: result.amount,
+      timeStamp: formatTime12h(occurredAt),
+      expenseType: result.expenseType,
+      paymentMethod: result.paymentMethod,
+      clientTag: result.clientTag,
+      date: occurredAt,
+      latitude: place.latitude,
+      longitude: place.longitude,
+    );
+    final userId = AuthController.instance.currentUser?.id;
+    return saveWithFeedback(() async {
+      // Never let a retry put one account's expense into another's.
+      if (AuthController.instance.currentUser?.id != userId) {
+        return const SaveOutcome(SaveStatus.synced);
+      }
+      return TransactionStore.instance.add(expense);
+    }, navigatorKey: navigatorKey);
   }
 }

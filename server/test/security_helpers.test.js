@@ -18,6 +18,8 @@ const {
   hashRefreshToken,
   refreshTokenExpiry,
 } = require('../utils/session_tokens');
+const requireRole = require('../middleware/requireRole');
+const { passwordResetEmail, verificationEmail } = require('../utils/email_templates');
 const { validPhoto } = require('../utils/photo_validation');
 const { encodeCursor, parseTransactionQuery } = require('../utils/transaction_query');
 const { validateTransactionBody } = require('../utils/transaction_validation');
@@ -45,6 +47,28 @@ test('access tokens are scoped to a session and expire after fifteen minutes', (
   assert.equal(claims.sub, 'user-id');
   assert.equal(claims.sid, 'session-id');
   assert.equal(claims.exp - claims.iat, 15 * 60);
+});
+
+test('a failed role check logs the role but not the user id or URL', (t) => {
+  const consoleLog = t.mock.method(console, 'log', () => {});
+  const entries = [];
+  let status;
+  const res = {
+    status(code) { status = code; return this; },
+    json() { return this; },
+  };
+  requireRole('user', 'admin')({
+    method: 'GET',
+    originalUrl: '/api/transactions?q=private-search',
+    user: { id: 'private-user-id', role: 'guest' },
+    log: { warn: (...args) => entries.push(args) },
+  }, res, () => assert.fail('next must not be called'));
+
+  assert.equal(status, 403);
+  assert.equal(consoleLog.mock.callCount(), 0);
+  assert.deepEqual(entries, [
+    [{ role: 'guest', allowedRoles: ['user', 'admin'] }, 'Role check failed.'],
+  ]);
 });
 
 test('refresh session expiry is thirty days from issuance', () => {
@@ -241,5 +265,16 @@ test('Brevo adapter formats API v3 request and takes precedence over generic web
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }
+  }
+});
+
+test('account emails carry the link safely in both HTML and plain text', () => {
+  const url = 'https://api.example.test/api/auth/verify-email?token=abc&x="><b>';
+  for (const build of [verificationEmail, passwordResetEmail]) {
+    const { subject, html, text } = build(url);
+    assert.match(subject, /Kharcha/);
+    assert.ok(text.includes(url));
+    assert.ok(html.includes('href="https://api.example.test/api/auth/verify-email?token=abc&amp;x=&quot;&gt;&lt;b&gt;"'));
+    assert.ok(!html.includes('<b>'));
   }
 });

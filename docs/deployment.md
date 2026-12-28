@@ -17,7 +17,7 @@
    least-privilege credentials, and automated backups.
 5. Use the Redis service for multi-replica deployments and set
    `REDIS_PASSWORD` for the Compose stack.
-6. Configure `EMAIL_WEBHOOK_URL`, `KHARCHA_PUBLIC_API_URL`,
+6. Configure email (`BREVO_API_KEY` and `EMAIL_FROM`, or `EMAIL_WEBHOOK_URL`), `KHARCHA_PUBLIC_API_URL`,
    `EMAIL_WEBHOOK_TOKEN`, and the provider-compatible public verification/reset
    URLs.
 
@@ -32,7 +32,7 @@ environment secrets in Render:
 - `MONGODB_URI`
 - `JWT_SECRET`
 - `KHARCHA_PUBLIC_API_URL`
-- `EMAIL_WEBHOOK_URL`
+- `BREVO_API_KEY` and `EMAIL_FROM`, or `EMAIL_WEBHOOK_URL`
 - `EMAIL_WEBHOOK_TOKEN`
 - `REDIS_URL`
 - `CORS_ORIGINS`

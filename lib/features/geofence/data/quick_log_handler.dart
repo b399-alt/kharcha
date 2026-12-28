@@ -4,9 +4,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 import '../../../core/config/api_config.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/services/auth_token_store.dart';
+import '../../../core/services/local_expense_store.dart';
+import '../../../core/services/sync_policy.dart';
+import '../../../core/services/transaction_store.dart';
+import '../../../shared/models/mock_data.dart';
+import '../../../shared/models/transaction.dart';
 import '../../../shared/utils/date_format.dart';
 
 const quickLogActionId = 'quick_log_amount';
@@ -14,6 +20,9 @@ const quickLogInputLabel = 'Amount in Rs.';
 
 enum QuickLogStatus {
   saved,
+
+  /// Stored on this phone; it uploads when the app next syncs.
+  queued,
   invalidAmount,
   invalidPayload,
   missingSession,
@@ -98,6 +107,7 @@ Future<QuickLogResult> saveQuickLogTransaction(
   String payload,
   String amountText, {
   QuickLogTokenReader? readToken,
+  QuickLogTokenReader? readUserId,
   QuickLogRequest? sendRequest,
 }) async {
   final amount = parseQuickLogAmount(amountText);
@@ -162,22 +172,6 @@ Future<QuickLogResult> saveQuickLogTransaction(
     return const QuickLogResult(QuickLogStatus.invalidPayload);
   }
 
-  String? token;
-  try {
-    // Same defensive timeout AuthController uses around secure storage -
-    // the platform channel behind it can hang rather than fail fast in
-    // some environments (e.g. a widget-test host), so this must never wait
-    // forever from a background isolate with no UI to recover from a hang.
-    token = await (readToken ?? AuthTokenStore.read).call().timeout(
-      const Duration(seconds: 5),
-    );
-  } catch (_) {
-    return const QuickLogResult(QuickLogStatus.sessionUnavailable);
-  }
-  if (token == null) {
-    return const QuickLogResult(QuickLogStatus.missingSession);
-  }
-
   final now = (leftAt ?? DateTime.now()).toLocal();
   String expenseType = 'personal';
   try {
@@ -190,39 +184,138 @@ Future<QuickLogResult> saveQuickLogTransaction(
     // cannot be read; personal is the safe historical default.
   }
 
-  final body = jsonEncode({
-    'placeName': placeName,
-    'area': area,
-    'category': 'other',
-    'amount': amount,
-    'timeStamp': formatTime12h(now),
-    'expenseType': expenseType,
-    'paymentMethod': 'cash',
-    'clientTag': null,
-    'date': now.toUtc().toIso8601String(),
-    'latitude': latitude,
-    'longitude': longitude,
-  });
+  final expense = Transaction(
+    id: visitId == null ? const Uuid().v4() : 'visit-$visitId',
+    placeName: placeName,
+    area: area,
+    category: knownCategory(data['category']),
+    amount: amount,
+    timeStamp: formatTime12h(now),
+    expenseType: expenseType,
+    paymentMethod: 'cash',
+    date: now,
+    latitude: latitude,
+    longitude: longitude,
+  );
+
+  // Store the amount before anything that can fail or be killed by Android.
+  final queue = await _QuickLogQueue.open(readUserId, expense);
+  QuickLogResult failed(QuickLogStatus status, {int? statusCode}) =>
+      QuickLogResult(
+        queue != null ? QuickLogStatus.queued : status,
+        amount: amount,
+        placeName: placeName,
+        statusCode: statusCode,
+      );
+
+  String? token;
+  try {
+    // Same defensive timeout AuthController uses around secure storage -
+    // the platform channel behind it can hang rather than fail fast in
+    // some environments (e.g. a widget-test host), so this must never wait
+    // forever from a background isolate with no UI to recover from a hang.
+    token = await (readToken ?? AuthTokenStore.read).call().timeout(
+      const Duration(seconds: 5),
+    );
+  } catch (_) {
+    return failed(QuickLogStatus.sessionUnavailable);
+  }
+  if (token == null) return failed(QuickLogStatus.missingSession);
+  if (queue != null && !await SyncPolicy.canSync()) {
+    return failed(QuickLogStatus.networkError);
+  }
+
   final headers = <String, String>{'Content-Type': 'application/json'};
-  if (visitId != null) headers['Idempotency-Key'] = 'visit-$visitId';
+  if (visitId != null || queue != null) headers['Idempotency-Key'] = expense.id;
 
   try {
     final response = await (sendRequest ?? _sendTransaction)
-        .call(Uri.parse('${ApiConfig.baseUrl}/api/transactions'), headers, body)
+        .call(
+          Uri.parse('${ApiConfig.baseUrl}/api/transactions'),
+          headers,
+          jsonEncode(expense.toJson()),
+        )
         .timeout(const Duration(seconds: 60));
     if (response.statusCode < 200 || response.statusCode >= 300) {
+      if (isTemporaryFailure(response.statusCode)) {
+        return failed(QuickLogStatus.rejected, statusCode: response.statusCode);
+      }
+      await queue?.refuse(response.statusCode);
       return QuickLogResult(
         QuickLogStatus.rejected,
         statusCode: response.statusCode,
       );
     }
+    await queue?.finish();
     return QuickLogResult(
       QuickLogStatus.saved,
       amount: amount,
       placeName: placeName,
     );
   } catch (_) {
-    return const QuickLogResult(QuickLogStatus.networkError);
+    return failed(QuickLogStatus.networkError);
+  }
+}
+
+/// This amount's place in the app's upload queue.
+class _QuickLogQueue {
+  const _QuickLogQueue._(this._userId, this._change);
+
+  final String _userId;
+  final PendingChange _change;
+
+  /// Returns null if the account or the phone's storage is unavailable, in
+  /// which case the amount can only be sent directly.
+  static Future<_QuickLogQueue?> open(
+    QuickLogTokenReader? readUserId,
+    Transaction expense,
+  ) async {
+    try {
+      final userId = await (readUserId ?? AuthTokenStore.readUserId)
+          .call()
+          .timeout(const Duration(seconds: 5));
+      if (userId == null) return null;
+      final change = PendingChange(
+        op: PendingOp.create,
+        transaction: expense,
+        queuedAt: DateTime.now(),
+        // About to be sent, so retries must repeat exactly this version.
+        sent: expense,
+      );
+      await LocalExpenseStore.instance
+          .putPending(userId, change)
+          .timeout(const Duration(seconds: 5));
+      return _QuickLogQueue._(userId, change);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> finish() async {
+    try {
+      await LocalExpenseStore.instance.removePending(_userId, _change.id);
+    } catch (_) {
+      // Sending it again later is harmless: the server recognises repeats.
+    }
+  }
+
+  Future<void> refuse(int statusCode) async {
+    try {
+      await LocalExpenseStore.instance.putPending(
+        _userId,
+        PendingChange(
+          op: _change.op,
+          transaction: _change.transaction,
+          queuedAt: _change.queuedAt,
+          sent: _change.sent,
+          error: statusCode == 409
+              ? 'An amount was already logged for this visit.'
+              : 'The server refused this amount (HTTP $statusCode).',
+        ),
+      );
+    } catch (_) {
+      // It stays queued and the app reports the refusal instead.
+    }
   }
 }
 
@@ -238,11 +331,17 @@ Future<http.Response> _sendTransaction(
 }
 
 Future<void> _showResult(QuickLogResult result) async {
-  final isSaved = result.status == QuickLogStatus.saved;
-  final title = isSaved ? 'Amount logged' : 'Amount not saved';
+  final title = switch (result.status) {
+    QuickLogStatus.saved => 'Amount logged',
+    QuickLogStatus.queued => 'Amount kept on this phone',
+    _ => 'Amount not saved',
+  };
   final body = switch (result.status) {
     QuickLogStatus.saved =>
       'Logged ${_formatRs(result.amount!)} at ${result.placeName}.',
+    QuickLogStatus.queued =>
+      '${_formatRs(result.amount!)} at ${result.placeName} will upload when '
+          'Kharcha can connect.',
     QuickLogStatus.invalidAmount =>
       'Enter a positive amount, such as 250, in the reminder.',
     QuickLogStatus.invalidPayload =>
