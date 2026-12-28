@@ -49,6 +49,19 @@
             </intent-filter>
         </receiver>
 
+        <!-- Reads eSewa and Khalti payment alerts once the user turns on
+             notification access (auto-log, in testing). Other apps'
+             notifications are ignored in Dart. -->
+        <service
+            android:name="notification.listener.service.NotificationListener"
+            android:label="Kharcha payment alerts"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
