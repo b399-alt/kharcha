@@ -35,6 +35,10 @@ const kCategories = [
   CategoryInfo(key: 'other', label: 'Other', icon: FeatherIcons.moreHorizontal),
 ];
 
+/// [value] if it is one of the app's categories, otherwise 'other'.
+String knownCategory(Object? value) =>
+    kCategories.any((c) => c.key == value) ? value! as String : 'other';
+
 IconData iconForCategory(String category) {
   for (final c in kCategories) {
     if (c.key == category) return c.icon;

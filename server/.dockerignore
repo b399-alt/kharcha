@@ -1,0 +1,9 @@
+# This folder is the Docker build context, so the root .dockerignore does not
+# apply here. Keep secrets and host-built modules out of the image.
+.env
+.env.*
+node_modules
+test
+backups
+*.archive
+npm-debug.log

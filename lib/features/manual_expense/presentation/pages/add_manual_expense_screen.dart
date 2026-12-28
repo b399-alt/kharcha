@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 import 'dart:async';
 import '../../../../core/constants/colors.dart';
@@ -8,6 +9,7 @@ import '../../../../core/services/osm_geocoding_service.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/date_format.dart';
+import '../../../../shared/widgets/category_picker.dart';
 import '../../../../shared/widgets/type_toggle.dart';
 
 /// Opens the manual add/edit form. Pass [existing] to edit a transaction in
@@ -46,9 +48,7 @@ class _AddManualExpenseScreenState extends State<AddManualExpenseScreen> {
     text: widget.existing?.area ?? '',
   );
   late final _amountController = TextEditingController(
-    text: widget.existing == null
-        ? ''
-        : widget.existing!.amount.toStringAsFixed(0),
+    text: widget.existing == null ? '' : _amountText(widget.existing!.amount),
   );
   late final _clientTagController = TextEditingController(
     text: widget.existing?.clientTag ?? '',
@@ -60,6 +60,28 @@ class _AddManualExpenseScreenState extends State<AddManualExpenseScreen> {
   late DateTime _date = widget.existing?.date ?? DateTime.now();
 
   bool get _isEditing => widget.existing != null;
+
+  static String _amountText(double amount) => amount == amount.roundToDouble()
+      ? amount.toStringAsFixed(0)
+      : amount.toString();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_isEditing) unawaited(_applyDefaultType());
+  }
+
+  /// Starts new expenses with Profile's "Default type".
+  Future<void> _applyDefaultType() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final index = prefs.getInt('kharcha_default_expense_type') ?? 0;
+      if (!mounted || index < 0 || index >= kExpenseTypeOptions.length) return;
+      setState(() => _expenseType = kExpenseTypeOptions[index].key);
+    } catch (_) {
+      // Personal remains selected.
+    }
+  }
 
   @override
   void dispose() {
@@ -190,8 +212,9 @@ class _AddManualExpenseScreenState extends State<AddManualExpenseScreen> {
                           _field(
                             'Amount',
                             _amountController,
-                            keyboardType:
-                                const TextInputType.numberWithOptions(),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
                             prefixText: 'Rs. ',
                           ),
                         ],
@@ -231,45 +254,9 @@ class _AddManualExpenseScreenState extends State<AddManualExpenseScreen> {
                     const SizedBox(height: 20),
                     const Text('Category', style: KharchaTypography.tagLabel),
                     const SizedBox(height: 8),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: kCategories.map((c) {
-                        final selected = c.key == _category;
-                        final categoryColor = colorForCategory(c.key);
-                        return InkWell(
-                          onTap: () => setState(() => _category = c.key),
-                          borderRadius: BorderRadius.circular(999),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              color: selected
-                                  ? categoryColor.withValues(alpha: 0.15)
-                                  : KharchaColors.surface,
-                              borderRadius: BorderRadius.circular(13),
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(c.icon, size: 14, color: categoryColor),
-                                const SizedBox(width: 6),
-                                Text(
-                                  c.label,
-                                  style: KharchaTypography.caption.copyWith(
-                                    color: selected
-                                        ? categoryColor
-                                        : KharchaColors.textSecondary,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        );
-                      }).toList(),
+                    CategoryPicker(
+                      selected: _category,
+                      onChanged: (v) => setState(() => _category = v),
                     ),
                     const SizedBox(height: 20),
                     const Text('Type', style: KharchaTypography.tagLabel),

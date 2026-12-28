@@ -2,7 +2,7 @@ const express = require('express');
 const mongoose = require('mongoose');
 const { createHash } = require('node:crypto');
 const Transaction = require('../models/Transaction');
-const requireAuth = require('../middleware/requireAuth');
+const { withoutPhoto: requireAuth } = require('../middleware/requireAuth');
 const requireRole = require('../middleware/requireRole');
 const {
   getVersionedList,
@@ -61,19 +61,20 @@ router.get('/', asyncHandler(async (req, res) => {
     delete filter.$or;
   }
 
-  const query = Transaction.find(filter)
-    .sort({ date: -1, _id: -1 })
-    .skip(cursor ? 0 : skip)
-    .limit(limit + 1)
-    .lean()
-    .maxTimeMS(10_000);
-  const rows = await query;
+  const [rows, total] = await Promise.all([
+    Transaction.find(filter)
+      .sort({ date: -1, _id: -1 })
+      .skip(cursor ? 0 : skip)
+      .limit(limit + 1)
+      .lean()
+      .maxTimeMS(10_000),
+    cursor || skip > 0
+      ? null
+      : Transaction.countDocuments({ userId: req.user._id, ...searchFilter })
+        .maxTimeMS(10_000),
+  ]);
   const hasMore = rows.length > limit;
   const transactions = rows.slice(0, limit);
-  const total = cursor || skip > 0
-    ? null
-    : await Transaction.countDocuments({ userId: req.user._id, ...searchFilter })
-      .maxTimeMS(10_000);
   const result = {
     transactions: transactions.map(txPayload),
     pagination: {

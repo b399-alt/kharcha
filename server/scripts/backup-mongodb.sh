@@ -1,5 +1,7 @@
 #!/usr/bin/env sh
 set -eu
+# Backups hold everyone's expenses: readable by the current user only.
+umask 077
 
 : "${MONGODB_URI:?Set MONGODB_URI}"
 : "${BACKUP_DIR:=./backups}"

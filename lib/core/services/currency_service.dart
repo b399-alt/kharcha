@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class CurrencyInfo {
   final String code;
@@ -41,6 +44,9 @@ class CurrencyController extends ChangeNotifier {
 
   static final instance = CurrencyController._();
 
+  static const _currencyKey = 'kharcha_currency';
+  static const _autoDetectKey = 'kharcha_currency_auto_detect';
+
   String _currency = 'NPR';
   String get currency => _currency;
   CurrencyInfo get currencyInfo => kCurrencies[_currency]!;
@@ -51,15 +57,41 @@ class CurrencyController extends ChangeNotifier {
   bool _isDetecting = false;
   bool get isDetecting => _isDetecting;
 
+  /// Restores the saved choice. Called once at startup.
+  Future<void> load() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString(_currencyKey);
+      if (kCurrencies.containsKey(saved)) _currency = saved!;
+      _autoDetectAbroad = prefs.getBool(_autoDetectKey) ?? false;
+    } catch (_) {
+      // Keep the defaults.
+    }
+    notifyListeners();
+    unawaited(refreshAutoDetection());
+  }
+
+  Future<void> _save() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_currencyKey, _currency);
+      await prefs.setBool(_autoDetectKey, _autoDetectAbroad);
+    } catch (_) {
+      // The choice still applies until the app restarts.
+    }
+  }
+
   void setCurrency(String code) {
     if (!kCurrencies.containsKey(code) || code == _currency) return;
     _currency = code;
     notifyListeners();
+    unawaited(_save());
   }
 
   Future<void> setAutoDetectAbroad(bool value) async {
     _autoDetectAbroad = value;
     notifyListeners();
+    await _save();
     if (value) await _detectFromLocation();
   }
 
@@ -77,6 +109,7 @@ class CurrencyController extends ChangeNotifier {
       final position = await Geolocator.getCurrentPosition();
       final abroad = !_isWithinNepal(position.latitude, position.longitude);
       _currency = abroad ? 'USD' : 'NPR';
+      await _save();
     } catch (_) {
       // Location unavailable (denied, no signal, etc.) - leave currency as
       // it was rather than guessing.

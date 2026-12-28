@@ -9,6 +9,7 @@ import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/save_feedback.dart';
 import '../../../../shared/widgets/transaction_row.dart';
 import '../../../../shared/widgets/transaction_skeleton.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
@@ -65,21 +66,12 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _deleteEntry(HistoryEntry entry) async {
-    // Immediate feedback that the tap registered - without this, a slow
-    // request (e.g. the free-tier backend waking from idle sleep) looks
-    // identical to the app having frozen, with nothing on screen for
-    // however long the network call takes.
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Deleting…')));
-    try {
-      await TransactionStore.instance.delete(entry.transaction.id);
-    } on TransactionException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    // The row disappears at once, so only the final result needs saying.
+    await saveWithFeedback(
+      () => TransactionStore.instance.delete(entry.transaction.id),
+      successMessage: 'Expense deleted.',
+      queuedMessage: 'Deleted here. The server will be updated later.',
+    );
   }
 
   Future<void> _editEntry(HistoryEntry entry) async {
@@ -88,14 +80,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       existing: entry.transaction,
     );
     if (updated == null) return;
-    try {
-      await TransactionStore.instance.update(updated);
-    } on TransactionException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await saveWithFeedback(() => TransactionStore.instance.update(updated));
   }
 
   void _showDetail(HistoryEntry entry) {
@@ -162,6 +147,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
             if (t.clientTag != null)
               _DetailRow(label: 'Client', value: t.clientTag!),
+            if (t.isPending)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  t.syncError == null
+                      ? 'Stored on this phone. It will upload automatically.'
+                      : 'Not uploaded: ${t.syncError} Swipe the expense to '
+                            'edit or delete it.',
+                  style: KharchaTypography.caption.copyWith(
+                    color: t.syncError == null
+                        ? KharchaColors.textSecondary
+                        : KharchaColors.danger,
+                  ),
+                ),
+              ),
             if (t.hasGpsStamp)
               _DetailRow(label: 'GPS stamp', value: t.gpsStampLabel),
           ],

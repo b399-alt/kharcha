@@ -1,18 +1,18 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:flutter_slidable/flutter_slidable.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../geofence/data/geofence_manager.dart';
+import '../../../geofence/presentation/location_tracking_toggle.dart';
 import '../../../manual_expense/presentation/pages/add_manual_expense_screen.dart';
 import 'insights_screen.dart';
 import '../../../../shared/models/mock_data.dart';
 import '../../../../shared/models/transaction.dart';
 import '../../../../shared/utils/format.dart';
+import '../../../../shared/utils/save_feedback.dart';
 import '../../../../shared/utils/transaction_stats.dart';
 import '../../../../shared/widgets/balance_card.dart';
 import '../../../../shared/widgets/budget_alert_banner.dart';
@@ -43,21 +43,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   bool get _trackingOn => GeofenceManager.instance.isTracking;
 
   Future<void> _toggleTracking() async {
-    final prefs = await SharedPreferences.getInstance();
-    if (_trackingOn) {
-      await GeofenceManager.instance.stop();
-      await prefs.setBool('kharcha_location_tracking', false);
-    } else {
-      try {
-        await GeofenceManager.instance.start(appNavigatorKey);
-        await prefs.setBool('kharcha_location_tracking', true);
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Couldn't start tracking ($e).")),
-        );
-      }
-    }
+    await setLocationTracking(context, !_trackingOn);
     if (mounted) setState(() {});
   }
 
@@ -116,45 +102,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _editTransaction(Transaction t) async {
     final updated = await showAddManualExpenseScreen(context, existing: t);
     if (updated == null) return;
-    try {
-      await TransactionStore.instance.update(updated);
-    } on TransactionException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await saveWithFeedback(() => TransactionStore.instance.update(updated));
   }
 
   Future<void> _deleteTransaction(Transaction t) async {
-    // Immediate feedback that the tap registered - without this, a slow
-    // request (e.g. the free-tier backend waking from idle sleep) looks
-    // identical to the app having frozen, with nothing on screen for
-    // however long the network call takes.
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(const SnackBar(content: Text('Deleting…')));
-    try {
-      await TransactionStore.instance.delete(t.id);
-    } on TransactionException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    // The row disappears at once, so only the final result needs saying.
+    await saveWithFeedback(
+      () => TransactionStore.instance.delete(t.id),
+      successMessage: 'Expense deleted.',
+      queuedMessage: 'Deleted here. The server will be updated later.',
+    );
   }
 
   Future<void> _addManualExpense() async {
     final created = await showAddManualExpenseScreen(context);
     if (created == null) return;
-    try {
-      await TransactionStore.instance.add(created);
-    } on TransactionException catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(e.message)));
-    }
+    await saveWithFeedback(() => TransactionStore.instance.add(created));
   }
 
   @override

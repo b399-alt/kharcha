@@ -19,6 +19,7 @@ const {
   refreshTokenExpiry,
 } = require('../utils/session_tokens');
 const asyncHandler = require('../utils/async_handler');
+const { logger } = require('../utils/logger');
 const { invalidateTransactionLists } = require('../utils/transaction_cache');
 const {
   createEmailToken,
@@ -35,6 +36,17 @@ const GENERIC_SIGNUP_MESSAGE =
 // than a full spec-compliant regex - good enough to reject typos/garbage
 // without rejecting real addresses.
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+// Two parts of the app can refresh with the same token at the same moment.
+const REFRESH_RACE_MS = 30 * 1000;
+
+// Sends without holding up the response: how long it takes, or whether it
+// fails, would otherwise reveal that the address has an account.
+function sendEmailInBackground(message) {
+  sendEmail(message).catch((error) => {
+    logger.error({ errorType: error.name }, 'Account email was not sent.');
+  });
+}
 
 async function createSession(user) {
   const refreshToken = createRefreshToken();
@@ -216,7 +228,7 @@ router.post('/resend-verification', asyncHandler(async (req, res) => {
     await user.save();
     const verifyUrl = `${process.env.EMAIL_VERIFY_URL ||
       `${process.env.KHARCHA_PUBLIC_API_URL || ''}/api/auth/verify-email`}?token=${encodeURIComponent(token)}`;
-    await sendEmail({
+    sendEmailInBackground({
       to: normalizedEmail,
       subject: 'Verify your Kharcha account',
       text: `Verify your Kharcha account: ${verifyUrl}`,
@@ -248,7 +260,7 @@ router.post('/forgot-password', asyncHandler(async (req, res) => {
     await user.save();
     const resetUrl = `${process.env.EMAIL_RESET_URL ||
       `${process.env.KHARCHA_PUBLIC_API_URL || ''}/api/auth/reset-password`}?token=${encodeURIComponent(token)}`;
-    await sendEmail({
+    sendEmailInBackground({
       to: normalizedEmail,
       subject: 'Reset your Kharcha password',
       text: `Reset your Kharcha password: ${resetUrl}`,
@@ -333,10 +345,16 @@ router.post('/refresh', asyncHandler(async (req, res) => {
   }).select('+refreshTokenHash');
 
   if (!session) {
+    // Reuse of an old token suggests theft, so it ends the session. A token
+    // replaced moments ago is far more likely two requests racing: refuse
+    // it, but leave the session to whichever request won.
     const reused = await Session.findOne({
       usedRefreshTokenHashes: tokenHash,
-    });
-    if (reused) await Session.deleteOne({ _id: reused._id });
+    }).select('+usedRefreshTokenHashes');
+    const justReplaced = reused &&
+      reused.usedRefreshTokenHashes.at(-1) === tokenHash &&
+      now - reused.lastUsedAt < REFRESH_RACE_MS;
+    if (reused && !justReplaced) await Session.deleteOne({ _id: reused._id });
     return res.status(401).json({ error: 'Invalid or expired refresh token.' });
   }
 
@@ -364,7 +382,7 @@ router.post('/refresh', asyncHandler(async (req, res) => {
   );
 
   if (!rotated) {
-    await Session.deleteOne({ _id: session._id });
+    // Another request replaced this token a moment ago.
     return res.status(401).json({ error: 'Invalid or expired refresh token.' });
   }
 
@@ -401,9 +419,10 @@ router.delete('/account', requireAuth, asyncHandler(async (req, res) => {
   }
 
   const userId = req.user._id;
+  // End sessions first so no other device can add data during the deletion.
+  await Session.deleteMany({ userId });
   await Transaction.deleteMany({ userId });
   await invalidateTransactionLists(userId.toString());
-  await Session.deleteMany({ userId });
   await User.deleteOne({ _id: userId });
   return res.json({ success: true });
 }));

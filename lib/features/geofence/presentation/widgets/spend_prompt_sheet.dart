@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../shared/models/mock_data.dart';
+import '../../../../shared/widgets/category_picker.dart';
 import '../../../../shared/widgets/numeric_keypad.dart';
 import '../../../../shared/widgets/offline_banner.dart';
 import '../../../../shared/widgets/type_toggle.dart';
@@ -36,12 +37,14 @@ class VisitedPlace {
 
 class SpendPromptResult {
   final double amount;
+  final String category;
   final String expenseType;
   final String paymentMethod;
   final String? clientTag;
 
   const SpendPromptResult({
     required this.amount,
+    required this.category,
     required this.expenseType,
     required this.paymentMethod,
     this.clientTag,
@@ -88,6 +91,7 @@ class SpendPromptSheet extends StatefulWidget {
 
 class _SpendPromptSheetState extends State<SpendPromptSheet> {
   String _digits = '';
+  late String _category = knownCategory(widget.place.category);
   String _expenseType = 'personal';
   String _paymentMethod = 'cash';
   final _clientTagController = TextEditingController();
@@ -133,6 +137,7 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
     Navigator.of(context).pop(
       SpendPromptResult(
         amount: _amount,
+        category: _category,
         expenseType: _expenseType,
         paymentMethod: _paymentMethod,
         clientTag:
@@ -160,13 +165,13 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
   @override
   Widget build(BuildContext context) {
     final category = kCategories.firstWhere(
-      (c) => c.key == widget.place.category,
+      (c) => c.key == _category,
       orElse: () => kCategories.last,
     );
 
     return FractionallySizedBox(
       key: const Key('spendPromptSheetRoot'),
-      heightFactor: 0.72,
+      heightFactor: 0.82,
       child: Container(
         decoration: const BoxDecoration(
           color: KharchaColors.surfaceElevated,
@@ -222,7 +227,12 @@ class _SpendPromptSheetState extends State<SpendPromptSheet> {
                           ],
                         ),
                       ),
-                      const SizedBox(height: 24),
+                      const SizedBox(height: 16),
+                      CategoryPicker(
+                        selected: _category,
+                        onChanged: (v) => setState(() => _category = v),
+                      ),
+                      const SizedBox(height: 16),
                       if (_showTypeToggle)
                         TypeToggle(
                           selected: _expenseType,

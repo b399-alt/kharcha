@@ -1,6 +1,6 @@
 const express = require('express');
 const { createHash } = require('node:crypto');
-const requireAuth = require('../middleware/requireAuth');
+const { withoutPhoto: requireAuth } = require('../middleware/requireAuth');
 const { logger } = require('../utils/logger');
 const { getRedisClient, getRedisStatus } = require('../utils/redis');
 
@@ -28,6 +28,7 @@ const RATE_LIMIT_WAIT_MS = 20_000;
 const memoryCache = new Map();
 let nextLocalRequestAt = 0;
 let localQueue = Promise.resolve();
+let localQueueLength = 0;
 
 function delay(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
@@ -52,6 +53,11 @@ async function acquireNominatimSlot() {
     throw new Error('The geocoding request queue is full.');
   }
 
+  // Fail quickly rather than queue lookups the caller has stopped waiting for.
+  if (localQueueLength * NOMINATIM_INTERVAL_MS >= RATE_LIMIT_WAIT_MS) {
+    throw new Error('The geocoding request queue is full.');
+  }
+  localQueueLength++;
   const previous = localQueue;
   let release;
   localQueue = new Promise((resolve) => {
@@ -63,6 +69,7 @@ async function acquireNominatimSlot() {
     if (wait > 0) await delay(wait);
     nextLocalRequestAt = Date.now() + NOMINATIM_INTERVAL_MS;
   } finally {
+    localQueueLength--;
     release();
   }
 }
@@ -70,7 +77,7 @@ async function acquireNominatimSlot() {
 function cacheKey(lat, lng) {
   const roundedCoordinates = `${lat.toFixed(5)},${lng.toFixed(5)}`;
   const hash = createHash('sha256').update(roundedCoordinates).digest('hex');
-  return `kharcha:geocoding:${hash}`;
+  return `kharcha:geocoding:v2:${hash}`;
 }
 
 function getMemoryCache(key) {
@@ -125,6 +132,40 @@ async function cachePlace(key, place) {
   }
 }
 
+const FOOD_AMENITIES = new Set([
+  'restaurant', 'cafe', 'fast_food', 'food_court', 'bar', 'pub', 'biergarten',
+  'ice_cream',
+]);
+const TRANSPORT_AMENITIES = new Set([
+  'fuel', 'parking', 'taxi', 'bus_station', 'car_rental', 'charging_station',
+  'motorcycle_parking', 'bicycle_rental', 'car_wash', 'ferry_terminal',
+]);
+const FOOD_SHOPS = new Set(['bakery', 'pastry', 'confectionery', 'coffee', 'tea']);
+const GROCERY_SHOPS = new Set([
+  'supermarket', 'convenience', 'greengrocer', 'butcher', 'grocery', 'dairy',
+  'farm', 'general', 'seafood', 'spices', 'beverages', 'alcohol', 'wholesale',
+]);
+const TRANSPORT_SHOPS = new Set([
+  'car_repair', 'motorcycle_repair', 'car_parts', 'tyres',
+]);
+
+// Maps an OpenStreetMap tag to one of the app's expense categories.
+function expenseCategory(category, type) {
+  if (category === 'shop') {
+    if (FOOD_SHOPS.has(type)) return 'food';
+    if (GROCERY_SHOPS.has(type)) return 'grocery';
+    if (TRANSPORT_SHOPS.has(type)) return 'transport';
+    return 'shopping';
+  }
+  if (category === 'amenity') {
+    if (FOOD_AMENITIES.has(type)) return 'food';
+    if (TRANSPORT_AMENITIES.has(type)) return 'transport';
+    if (type === 'marketplace') return 'grocery';
+  }
+  if (category === 'aeroway') return 'transport';
+  return 'other';
+}
+
 function parsePlace(data) {
   if (!data || typeof data !== 'object' || data.error) return null;
   const address = data.address && typeof data.address === 'object'
@@ -156,6 +197,7 @@ function parsePlace(data) {
   return {
     placeName,
     area: area || 'Kathmandu Valley',
+    category: isPoi ? expenseCategory(category, data.type) : 'other',
   };
 }
 

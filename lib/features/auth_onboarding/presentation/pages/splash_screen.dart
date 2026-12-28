@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
@@ -95,7 +97,13 @@ class _SplashScreenState extends State<SplashScreen>
     final hasSession = await AuthController.instance.tryRestoreSession();
     if (!hasSession) return const OnboardingScreen();
 
-    await TransactionStore.instance.loadForCurrentUser();
+    // With an earlier download to show there is no need to hold the splash
+    // screen for the server; the list refreshes once it answers.
+    if (await TransactionStore.instance.restoreLocal()) {
+      unawaited(TransactionStore.instance.loadForCurrentUser());
+    } else {
+      await TransactionStore.instance.loadForCurrentUser();
+    }
 
     final locationPermissionService = LocationPermissionService();
     final alreadyGranted = await locationPermissionService.isAlreadyGranted();

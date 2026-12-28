@@ -18,6 +18,7 @@ const {
   hashRefreshToken,
   refreshTokenExpiry,
 } = require('../utils/session_tokens');
+const requireRole = require('../middleware/requireRole');
 const { validPhoto } = require('../utils/photo_validation');
 const { encodeCursor, parseTransactionQuery } = require('../utils/transaction_query');
 const { validateTransactionBody } = require('../utils/transaction_validation');
@@ -45,6 +46,28 @@ test('access tokens are scoped to a session and expire after fifteen minutes', (
   assert.equal(claims.sub, 'user-id');
   assert.equal(claims.sid, 'session-id');
   assert.equal(claims.exp - claims.iat, 15 * 60);
+});
+
+test('a failed role check logs the role but not the user id or URL', (t) => {
+  const consoleLog = t.mock.method(console, 'log', () => {});
+  const entries = [];
+  let status;
+  const res = {
+    status(code) { status = code; return this; },
+    json() { return this; },
+  };
+  requireRole('user', 'admin')({
+    method: 'GET',
+    originalUrl: '/api/transactions?q=private-search',
+    user: { id: 'private-user-id', role: 'guest' },
+    log: { warn: (...args) => entries.push(args) },
+  }, res, () => assert.fail('next must not be called'));
+
+  assert.equal(status, 403);
+  assert.equal(consoleLog.mock.callCount(), 0);
+  assert.deepEqual(entries, [
+    [{ role: 'guest', allowedRoles: ['user', 'admin'] }, 'Role check failed.'],
+  ]);
 });
 
 test('refresh session expiry is thirty days from issuance', () => {

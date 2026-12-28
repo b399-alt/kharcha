@@ -2,13 +2,21 @@ import 'dart:convert';
 
 import '../config/api_config.dart';
 import '../network/api_client.dart';
+import '../../shared/models/mock_data.dart';
 
 /// A resolved place name from OpenStreetMap's reverse geocoding.
 class OsmPlace {
   final String placeName;
   final String area;
 
-  const OsmPlace({required this.placeName, required this.area});
+  /// The app category that best fits this kind of place.
+  final String category;
+
+  const OsmPlace({
+    required this.placeName,
+    required this.area,
+    this.category = 'other',
+  });
 }
 
 class PlaceSuggestion {
@@ -90,6 +98,7 @@ class OsmGeocodingService {
       return OsmPlace(
         placeName: data['placeName'] as String,
         area: data['area'] as String,
+        category: knownCategory(data['category']),
       );
     } catch (_) {
       return null;

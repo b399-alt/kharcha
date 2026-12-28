@@ -106,6 +106,9 @@ async function start() {
   await mongoose.connect(mongoUri, {
     serverSelectionTimeoutMS: 10_000,
     socketTimeoutMS: timeoutFromEnv('API_SOCKET_TIMEOUT_MS', 60_000),
+    maxPoolSize: 10,
+    // Keep a connection open so quiet periods don't add a reconnect delay.
+    minPoolSize: 1,
     autoIndex: process.env.MONGOOSE_AUTO_INDEX !== 'false',
   });
 

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
 import '../../../../core/services/auth_service.dart';
@@ -42,6 +43,46 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
   bool _isSaving = false;
 
   @override
+  void initState() {
+    super.initState();
+    _loadReminders();
+  }
+
+  Future<void> _loadReminders() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _weeklyDigest = prefs.getBool(weeklyDigestKey) ?? false;
+      _endOfDaySummary = prefs.getBool(endOfDaySummaryKey) ?? false;
+    });
+  }
+
+  /// Applies a reminder choice, and says so if it can't currently appear.
+  Future<void> _applyReminder(
+    Future<void> Function() apply,
+    VoidCallback undo, {
+    required bool enabled,
+  }) async {
+    String? problem;
+    try {
+      await apply();
+      final prefs = await SharedPreferences.getInstance();
+      if (enabled &&
+          (!(prefs.getBool('kharcha_notifications') ?? true) ||
+              !await NotificationService.instance.notificationsEnabled)) {
+        problem = 'Turn on Notifications in Profile to receive this reminder.';
+      }
+    } catch (_) {
+      problem = "Couldn't change this reminder. Try again.";
+      if (mounted) setState(undo);
+    }
+    if (problem == null || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(problem)));
+  }
+
+  @override
   void dispose() {
     _monthlyController.dispose();
     super.dispose();
@@ -49,12 +90,20 @@ class _BudgetSetupScreenState extends State<BudgetSetupScreen> {
 
   Future<void> _onWeeklyDigestChanged(bool value) async {
     setState(() => _weeklyDigest = value);
-    await NotificationService.instance.setWeeklyDigestEnabled(value);
+    await _applyReminder(
+      () => NotificationService.instance.setWeeklyDigestEnabled(value),
+      () => _weeklyDigest = !value,
+      enabled: value,
+    );
   }
 
   Future<void> _onEndOfDayChanged(bool value) async {
     setState(() => _endOfDaySummary = value);
-    await NotificationService.instance.setEndOfDaySummaryEnabled(value);
+    await _applyReminder(
+      () => NotificationService.instance.setEndOfDaySummaryEnabled(value),
+      () => _endOfDaySummary = !value,
+      enabled: value,
+    );
   }
 
   Future<void> _save() async {

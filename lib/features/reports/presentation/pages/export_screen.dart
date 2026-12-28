@@ -13,18 +13,32 @@ import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
 import '../../../../shared/widgets/export_preview_table.dart';
 
-Future<void> showExportScreen(BuildContext context) {
-  return Navigator.of(
-    context,
-  ).push(MaterialPageRoute(builder: (context) => const ExportScreen()));
+Future<void> showExportScreen(
+  BuildContext context, {
+  String initialTypeFilter = 'All',
+}) {
+  return Navigator.of(context).push(
+    MaterialPageRoute(
+      builder: (context) => ExportScreen(initialTypeFilter: initialTypeFilter),
+    ),
+  );
 }
 
 const _dateRangeOptions = ['This Month', 'Last Month', 'Custom'];
 const _groupByOptions = ['Date', 'Location', 'Category', 'Type'];
-const _filterOptions = ['All', 'Personal', 'Work', 'Official', 'Business'];
+const _filterOptions = [
+  'All',
+  'Personal',
+  'Work',
+  'Official',
+  'Business',
+  'Family',
+];
 
 class ExportScreen extends StatefulWidget {
-  const ExportScreen({super.key});
+  final String initialTypeFilter;
+
+  const ExportScreen({super.key, this.initialTypeFilter = 'All'});
 
   @override
   State<ExportScreen> createState() => _ExportScreenState();
@@ -33,7 +47,7 @@ class ExportScreen extends StatefulWidget {
 class _ExportScreenState extends State<ExportScreen> {
   String _dateRange = 'This Month';
   String _groupBy = 'Date';
-  String _typeFilter = 'All';
+  late String _typeFilter = widget.initialTypeFilter;
   DateTimeRange? _customRange;
 
   Future<void> _pickCustomRange() async {
@@ -114,51 +128,50 @@ class _ExportScreenState extends State<ExportScreen> {
   Future<Uint8List> _buildPdf(List<ExportRow> rows, double total) async {
     final doc = pw.Document();
     doc.addPage(
-      pw.Page(
-        build: (context) => pw.Column(
-          crossAxisAlignment: pw.CrossAxisAlignment.start,
-          children: [
-            pw.Text(
-              'Kharcha Expense Report',
-              style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+      // Long reports continue on further pages instead of being cut off.
+      pw.MultiPage(
+        crossAxisAlignment: pw.CrossAxisAlignment.start,
+        build: (context) => [
+          pw.Text(
+            'Kharcha Expense Report',
+            style: pw.TextStyle(fontSize: 20, fontWeight: pw.FontWeight.bold),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Text('$_dateRange · Grouped by $_groupBy · $_typeFilter'),
+          pw.SizedBox(height: 16),
+          pw.Table(
+            border: pw.TableBorder.all(
+              color: const PdfColor.fromInt(0xFFCCCCCC),
             ),
-            pw.SizedBox(height: 4),
-            pw.Text('$_dateRange · Grouped by $_groupBy · $_typeFilter'),
-            pw.SizedBox(height: 16),
-            pw.Table(
-              border: pw.TableBorder.all(
-                color: const PdfColor.fromInt(0xFFCCCCCC),
+            columnWidths: const {
+              0: pw.FlexColumnWidth(3),
+              1: pw.FlexColumnWidth(1),
+              2: pw.FlexColumnWidth(2),
+            },
+            children: [
+              pw.TableRow(
+                children: [
+                  _pdfCell('Group', bold: true),
+                  _pdfCell('Count', bold: true),
+                  _pdfCell('Total', bold: true),
+                ],
               ),
-              columnWidths: const {
-                0: pw.FlexColumnWidth(3),
-                1: pw.FlexColumnWidth(1),
-                2: pw.FlexColumnWidth(2),
-              },
-              children: [
+              for (final row in rows)
                 pw.TableRow(
                   children: [
-                    _pdfCell('Group', bold: true),
-                    _pdfCell('Count', bold: true),
-                    _pdfCell('Total', bold: true),
+                    _pdfCell(row.label),
+                    _pdfCell('${row.count}'),
+                    _pdfCell(formatRs(row.total)),
                   ],
                 ),
-                for (final row in rows)
-                  pw.TableRow(
-                    children: [
-                      _pdfCell(row.label),
-                      _pdfCell('${row.count}'),
-                      _pdfCell(formatRs(row.total)),
-                    ],
-                  ),
-              ],
-            ),
-            pw.SizedBox(height: 16),
-            pw.Text(
-              'Total: ${formatRs(total)}',
-              style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
-            ),
-          ],
-        ),
+            ],
+          ),
+          pw.SizedBox(height: 16),
+          pw.Text(
+            'Total: ${formatRs(total)}',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold),
+          ),
+        ],
       ),
     );
     return doc.save();

@@ -31,4 +31,12 @@ const userSchema = new mongoose.Schema({
   createdAt: { type: Date, default: Date.now },
 });
 
+// Emailed links are looked up by token hash; most accounts have none.
+for (const field of ['emailVerificationTokenHash', 'passwordResetTokenHash']) {
+  userSchema.index(
+    { [field]: 1 },
+    { partialFilterExpression: { [field]: { $type: 'string' } } },
+  );
+}
+
 module.exports = mongoose.model('User', userSchema);

@@ -48,7 +48,7 @@ async function invalidateTransactionLists(userId) {
     await client.multi().incr(key).expire(key, 60 * 60).exec();
   } catch (error) {
     logger.error(
-      { errorType: error.name, userId: String(userId) },
+      { errorType: error.name },
       'Transaction cache invalidation failed.',
     );
   }

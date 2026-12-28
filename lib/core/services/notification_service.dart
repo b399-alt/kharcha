@@ -5,6 +5,8 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import '../../features/geofence/data/quick_log_handler.dart';
 
+const endOfDaySummaryKey = 'kharcha_end_of_day_summary';
+const weeklyDigestKey = 'kharcha_weekly_digest';
 const _endOfDayNotificationId = 9001;
 const _weeklyDigestNotificationId = 9002;
 const _budgetAlertNotificationId = 9003;
@@ -25,7 +27,7 @@ class NotificationService {
   void Function(String payload)? _onTapped;
   Future<void>? _initialization;
   bool _tzInitialized = false;
-  bool _spendPromptsEnabled = true;
+  bool _enabled = true;
 
   /// Runs the real platform initialize() exactly once. Safe to call from
   /// multiple places (GeofenceManager on permission grant, Budget Setup
@@ -53,7 +55,7 @@ class NotificationService {
 
   Future<void> _initialize() async {
     final prefs = await SharedPreferences.getInstance();
-    _spendPromptsEnabled = prefs.getBool('kharcha_notifications') ?? true;
+    _enabled = prefs.getBool('kharcha_notifications') ?? true;
     const androidSettings = AndroidInitializationSettings(
       '@mipmap/ic_launcher',
     );
@@ -107,10 +109,12 @@ class NotificationService {
     return ensureInitialized(onNotificationTapped: onNotificationTapped);
   }
 
-  Future<void> setSpendPromptsEnabled(bool enabled) async {
+  /// Profile's master switch: spend prompts, budget alerts and reminders.
+  Future<void> setNotificationsEnabled(bool enabled) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool('kharcha_notifications', enabled);
-    _spendPromptsEnabled = enabled;
+    _enabled = enabled;
+    await _applyReminders();
   }
 
   /// Returns the payload of a notification whose tap *launched* the app,
@@ -159,7 +163,7 @@ class NotificationService {
     required String payload,
   }) async {
     await ensureInitialized();
-    if (!_spendPromptsEnabled) {
+    if (!_enabled) {
       debugPrint(
         'Spend prompt notification was not shown: app setting is disabled.',
       );
@@ -210,6 +214,7 @@ class NotificationService {
     required String body,
   }) async {
     await ensureInitialized();
+    if (!_enabled) return;
     const androidDetails = AndroidNotificationDetails(
       'budget_alert_channel',
       'Budget Alerts',
@@ -262,9 +267,22 @@ class NotificationService {
 
   /// Schedules (or cancels) a daily 8 PM "today's summary" notification.
   Future<void> setEndOfDaySummaryEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(endOfDaySummaryKey, enabled);
+    await _scheduleEndOfDaySummary(enabled);
+  }
+
+  /// Re-applies the saved reminder choices after the master switch changes.
+  Future<void> _applyReminders() async {
+    final prefs = await SharedPreferences.getInstance();
+    await _scheduleEndOfDaySummary(prefs.getBool(endOfDaySummaryKey) ?? false);
+    await _scheduleWeeklyDigest(prefs.getBool(weeklyDigestKey) ?? false);
+  }
+
+  Future<void> _scheduleEndOfDaySummary(bool wanted) async {
     await ensureInitialized();
     await _plugin.cancel(id: _endOfDayNotificationId);
-    if (!enabled) return;
+    if (!wanted || !_enabled) return;
 
     _ensureTimezone();
     const androidDetails = AndroidNotificationDetails(
@@ -287,9 +305,15 @@ class NotificationService {
 
   /// Schedules (or cancels) a weekly Sunday 9 AM digest notification.
   Future<void> setWeeklyDigestEnabled(bool enabled) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(weeklyDigestKey, enabled);
+    await _scheduleWeeklyDigest(enabled);
+  }
+
+  Future<void> _scheduleWeeklyDigest(bool wanted) async {
     await ensureInitialized();
     await _plugin.cancel(id: _weeklyDigestNotificationId);
-    if (!enabled) return;
+    if (!wanted || !_enabled) return;
 
     _ensureTimezone();
     const androidDetails = AndroidNotificationDetails(

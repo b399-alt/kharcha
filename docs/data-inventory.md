@@ -18,6 +18,17 @@
 - Visit duration and arrival/departure metadata
 - Category, payment method, expense type, client name, and notes
 
+## Stored on the phone
+
+- Session tokens and basic profile (without photo), in encrypted storage
+- The last downloaded expense list and changes waiting to upload, in the
+  app's private storage, separated by account
+- App settings
+
+Android cloud backup and device transfer are disabled for all of it. Signing
+out removes the tokens, profile, and downloaded list. Unsent changes remain
+until that account signs in again, or its data or account is deleted.
+
 ## Processing and infrastructure
 
 - Reverse-geocoded place names

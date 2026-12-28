@@ -1,11 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../../../core/constants/colors.dart';
 import '../../../../core/constants/typography.dart';
-import '../../../../core/navigation/app_navigator.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/currency_service.dart';
+import '../../../../core/services/local_expense_store.dart';
+import '../../../../core/services/location_permission_service.dart';
+import '../../../../core/services/sync_policy.dart';
 import '../../../../core/services/transaction_store.dart';
 import '../../../../shared/utils/date_format.dart';
 import '../../../../shared/utils/format.dart';
@@ -14,6 +20,7 @@ import '../../../../shared/widgets/user_avatar.dart';
 import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
+import '../../../geofence/presentation/location_tracking_toggle.dart';
 import '../../../reports/presentation/pages/export_screen.dart';
 import '../../../../core/services/notification_service.dart';
 import 'edit_profile_screen.dart';
@@ -32,6 +39,7 @@ class ProfileScreen extends StatefulWidget {
 }
 
 class _ProfileScreenState extends State<ProfileScreen> {
+  String _version = '–';
   bool _notifications = true;
   bool _wifiOnlySync = false;
   bool _showTypeToggleOnPrompt = true;
@@ -45,6 +53,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   void initState() {
     super.initState();
     _loadLocalSettings();
+    _loadVersion();
   }
 
   Future<void> _loadLocalSettings() async {
@@ -52,7 +61,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (!mounted) return;
     setState(() {
       _notifications = prefs.getBool('kharcha_notifications') ?? true;
-      _wifiOnlySync = prefs.getBool('kharcha_wifi_only_sync') ?? false;
+      _wifiOnlySync = prefs.getBool(wifiOnlySyncKey) ?? false;
       _showTypeToggleOnPrompt =
           prefs.getBool('kharcha_show_prompt_type_toggle') ?? true;
       _defaultTypeIndex = prefs.getInt('kharcha_default_expense_type') ?? 0;
@@ -68,20 +77,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   /// and switching it back "on" fixed nothing if tracking had never
   /// started in the first place.
   Future<void> _setLocationTracking(bool enabled) async {
-    if (enabled) {
-      try {
-        await GeofenceManager.instance.start(appNavigatorKey);
-      } catch (e) {
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text("Couldn't start tracking ($e).")),
-        );
-      }
-    } else {
-      await GeofenceManager.instance.stop();
-    }
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('kharcha_location_tracking', enabled);
+    await setLocationTracking(context, enabled);
     if (mounted) setState(() {});
   }
 
@@ -157,10 +153,91 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
   }
 
-  void _showComingSoon(String feature) {
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('$feature is coming soon.')));
+  Future<void> _loadVersion() async {
+    try {
+      final info = await PackageInfo.fromPlatform();
+      if (mounted) setState(() => _version = info.version);
+    } catch (_) {
+      // The row shows a dash instead.
+    }
+  }
+
+  /// Turning notifications on also needs Android's own permission.
+  Future<void> _setNotifications(bool enabled) async {
+    String? problem;
+    var allowed = true;
+    try {
+      await NotificationService.instance.setNotificationsEnabled(enabled);
+      if (enabled) {
+        allowed = await NotificationService.instance.notificationsEnabled;
+      }
+      if (mounted) setState(() => _notifications = enabled);
+    } catch (_) {
+      problem = "Couldn't change notifications. Try again.";
+    }
+    if (!allowed) problem = 'Android is blocking notifications from Kharcha.';
+    if (problem == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(problem),
+        persist: false,
+        action: allowed
+            ? null
+            : SnackBarAction(
+                label: 'Settings',
+                onPressed: () => LocationPermissionService().openSettings(),
+              ),
+      ),
+    );
+  }
+
+  Future<void> _setWifiOnlySync(bool enabled) async {
+    await SyncPolicy.setWifiOnly(enabled);
+    if (mounted) setState(() => _wifiOnlySync = enabled);
+    if (!enabled) unawaited(TransactionStore.instance.syncPending());
+  }
+
+  Future<void> _uploadNow() async {
+    if (TransactionStore.instance.pendingCount == 0) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final allowed = await SyncPolicy.canSync();
+    if (allowed) await TransactionStore.instance.syncPending();
+    final left = TransactionStore.instance.pendingCount;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          !allowed
+              ? 'Waiting for Wi-Fi, as set above.'
+              : left == 0
+              ? 'Everything is uploaded.'
+              : '$left still waiting. They are safe on this phone.',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _rateApp() async {
+    var opened = false;
+    try {
+      final package = (await PackageInfo.fromPlatform()).packageName;
+      for (final uri in [
+        Uri.parse('market://details?id=$package'),
+        Uri.https('play.google.com', '/store/apps/details', {'id': package}),
+      ]) {
+        try {
+          opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
+        } catch (_) {
+          // No Play Store app: fall through to the website.
+        }
+        if (opened) return;
+      }
+    } catch (_) {
+      // Reported below.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text("Couldn't open the Play Store.")),
+    );
   }
 
   void _showDataInfo() {
@@ -170,7 +247,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
         backgroundColor: KharchaColors.surfaceElevated,
         title: const Text('Your data', style: KharchaTypography.title),
         content: Text(
-          'Expenses are stored on your account. When a stop is confirmed, '
+          'Expenses are stored on your account. A copy, and any changes still '
+          'waiting to upload, are kept in private storage on this phone. When a stop is confirmed, '
           'its coordinates are sent to the Kharcha server, which forwards '
           'them over HTTPS to OpenStreetMap Nominatim to look up the place '
           'name. If you save the expense, its place and coordinates are '
@@ -245,6 +323,19 @@ class _ProfileScreenState extends State<ProfileScreen> {
     );
   }
 
+  /// Removes the account's downloaded data from this phone. Unsent changes
+  /// are kept unless the account itself is gone.
+  Future<void> _clearDevice(String? userId, {bool everything = false}) async {
+    TransactionStore.instance.clear();
+    if (userId == null) return;
+    try {
+      final local = LocalExpenseStore.instance;
+      await (everything ? local.clearAll(userId) : local.clearCache(userId));
+    } catch (error) {
+      debugPrint('Could not clear stored expenses: ${error.runtimeType}');
+    }
+  }
+
   Future<void> _confirmDeleteAccount() async {
     final passwordController = TextEditingController();
     String? passwordError;
@@ -313,6 +404,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
 
     if (currentPassword == null || !mounted) return;
     setState(() => _isDeletingAccount = true);
+    final userId = AuthController.instance.currentUser?.id;
     try {
       await AuthController.instance.deleteAccount(
         currentPassword: currentPassword,
@@ -324,7 +416,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           'Could not stop location tracking after account deletion: $error',
         );
       }
-      TransactionStore.instance.clear();
+      await _clearDevice(userId, everything: true);
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const SplashScreen()),
@@ -341,6 +433,15 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 
   Future<void> _confirmLogOut() async {
+    // Give waiting changes a chance to upload before signing out.
+    if (TransactionStore.instance.pendingCount > 0) {
+      await TransactionStore.instance.syncPending().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => false,
+      );
+      if (!mounted) return;
+    }
+    final waiting = TransactionStore.instance.pendingCount;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -348,7 +449,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
         title: const Text('Log out?', style: KharchaTypography.title),
         content: Text(
           'Location tracking will stop. Your saved expenses remain in your '
-          'account and will be here when you sign back in.',
+          'account and will be here when you sign back in.'
+          '${waiting == 0 ? '' : '\n\n$waiting not uploaded yet. They stay on '
+                    'this phone and upload when you sign back in here.'}',
           style: KharchaTypography.body.copyWith(
             color: KharchaColors.textSecondary,
             height: 1.5,
@@ -378,8 +481,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
       // Nothing was running (e.g. permission was never granted) - fine.
     }
 
+    final userId = AuthController.instance.currentUser?.id;
     await AuthController.instance.logOut();
-    TransactionStore.instance.clear();
+    await _clearDevice(userId);
 
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -430,6 +534,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
 
     String? errorMessage;
+    final userId = AuthController.instance.currentUser?.id;
     try {
       await AuthController.instance.logOutAllDevices();
     } catch (error) {
@@ -437,7 +542,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
           ? error.message
           : 'Could not confirm revocation on the server.';
     }
-    TransactionStore.instance.clear();
+    await _clearDevice(userId);
 
     if (!mounted) return;
     Navigator.of(context).pushAndRemoveUntil(
@@ -469,12 +574,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 GeofenceManager.instance.isTracking,
                 _setLocationTracking,
               ),
-              _toggleRow(FeatherIcons.bell, 'Notifications', _notifications, (
-                v,
-              ) async {
-                await NotificationService.instance.setSpendPromptsEnabled(v);
-                if (mounted) setState(() => _notifications = v);
-              }),
+              _toggleRow(
+                FeatherIcons.bell,
+                'Notifications',
+                _notifications,
+                _setNotifications,
+              ),
               _valueRow(
                 FeatherIcons.clock,
                 'Minimum time before prompt',
@@ -487,11 +592,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 FeatherIcons.wifiOff,
                 'Sync only on Wi-Fi',
                 _wifiOnlySync,
-                (v) async {
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setBool('kharcha_wifi_only_sync', v);
-                  if (mounted) setState(() => _wifiOnlySync = v);
-                },
+                _setWifiOnlySync,
+              ),
+              ListenableBuilder(
+                listenable: TransactionStore.instance,
+                builder: (context, _) => _valueRow(
+                  FeatherIcons.uploadCloud,
+                  'Waiting to upload',
+                  TransactionStore.instance.isSyncing
+                      ? 'Uploading…'
+                      : '${TransactionStore.instance.pendingCount}',
+                  _uploadNow,
+                ),
               ),
             ]),
             _buildSection('BUDGET', [
@@ -584,13 +696,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
             _buildSection('REPORTS', [
               _navRow(
                 FeatherIcons.download,
-                'Export Your Expences',
+                'Export your expenses',
                 () => showExportScreen(context),
               ),
               _navRow(
                 FeatherIcons.share2,
                 'Share business expenses',
-                () => showExportScreen(context),
+                () => showExportScreen(context, initialTypeFilter: 'Business'),
               ),
             ]),
             _buildSection('PRIVACY', [
@@ -608,21 +720,17 @@ class _ProfileScreenState extends State<ProfileScreen> {
               ),
             ]),
             _buildSection('ABOUT', [
-              const _StaticRow(
+              _StaticRow(
                 icon: FeatherIcons.fileText,
                 label: 'Version',
-                value: '1.0.0',
+                value: _version,
               ),
               const _StaticRow(
                 icon: FeatherIcons.map,
                 label: 'Maps & location data',
                 value: 'Powered by OpenStreetMap',
               ),
-              _navRow(
-                FeatherIcons.star,
-                'Rate the app',
-                () => _showComingSoon('App rating'),
-              ),
+              _navRow(FeatherIcons.star, 'Rate the app', _rateApp),
             ]),
             _buildSection('ACCOUNT', [
               if (AuthController.instance.currentUser != null)
