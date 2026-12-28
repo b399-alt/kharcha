@@ -1,7 +1,7 @@
 # Auto-log from eSewa and Khalti alerts
 
-Status: parser only, on branch `auto-log-payment-alerts`. Not wired into the
-app yet.
+Status: parser plus a debug-only test screen, on branch
+`auto-log-payment-alerts`. Nothing is saved as an expense yet.
 
 ## Done
 
@@ -16,6 +16,18 @@ app yet.
   user already logged by hand (same amount within 10 minutes).
 - `paymentMethod` will be `esewa` or `khalti`, which the server already
   accepts.
+
+## Test screen (debug builds only)
+
+Profile > AUTO-LOG TEST > Test eSewa and Khalti alerts. It explains what is
+read, asks for agreement, then opens Android's notification access page.
+Once on, it lists each eSewa or Khalti alert with what the parser made of it,
+can check alerts already in the tray, and has a Copy button so the real alert
+texts can be pasted back for tuning. It uses `notification_listener_service`,
+which only listens while the app is running.
+
+The `Auto-log test APK` workflow builds a debug arm64 APK and runs
+`flutter analyze` and `flutter test` on every push to this branch.
 
 ## The wording is guessed
 
@@ -35,8 +47,8 @@ names on a real phone.
 
 ## Still to build
 
-1. Notification listener service (Android only), for example
-   `flutter_notification_listener`, filtering on the two package names.
+1. Background listening when the app is closed, for example with
+   `flutter_notification_listener`.
 2. In-app disclosure with a tap to agree, shown right before opening
    Android's notification access setting (Play User Data policy).
 3. Settings toggle in the profile screen, and the offer after the first

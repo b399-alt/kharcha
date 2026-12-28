@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_feather_icons/flutter_feather_icons.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -18,6 +19,7 @@ import '../../../../shared/utils/format.dart';
 import '../../../../shared/utils/privacy_policy.dart';
 import '../../../../shared/widgets/user_avatar.dart';
 import '../../../auth_onboarding/presentation/pages/splash_screen.dart';
+import '../../../auto_log/presentation/pages/payment_alert_test_screen.dart';
 import '../../../budget/presentation/pages/budget_setup_screen.dart';
 import '../../../geofence/data/geofence_manager.dart';
 import '../../../geofence/presentation/location_tracking_toggle.dart';
@@ -707,6 +709,18 @@ class _ProfileScreenState extends State<ProfileScreen> {
                 () => showExportScreen(context, initialTypeFilter: 'Business'),
               ),
             ]),
+            if (kDebugMode)
+              _buildSection('AUTO-LOG TEST', [
+                _navRow(
+                  FeatherIcons.bell,
+                  'Test eSewa and Khalti alerts',
+                  () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const PaymentAlertTestScreen(),
+                    ),
+                  ),
+                ),
+              ]),
             _buildSection('PRIVACY', [
               _navRow(
                 FeatherIcons.shield,
